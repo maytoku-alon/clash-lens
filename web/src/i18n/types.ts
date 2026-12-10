@@ -1,3 +1,5 @@
+import type { RangePreset } from '../types/api'
+
 export type Language = 'zh' | 'en'
 
 export interface CatalogEntry {
@@ -77,7 +79,20 @@ export interface TranslationMessages {
     scopeAll: string
     scopeProxy: string
     scopeDirect: string
-    clearCustomDay: string
+    clearCustomRange: string
+    presetTriggerLabel: (p: RangePreset) => string
+    presetOptionLabel: (p: RangePreset) => string
+    quickRolling: string
+    quickNatural: string
+    quickYesterday: string
+    quickThisWeek: string
+    quickThisMonth: string
+    quickLastMonth: string
+    calendarMonthLabel: (year: number, monthIndex: number) => string
+    calendarWeekdays: string[]
+    includeTimeLabel: string
+    applyRange: string
+    selectEndHint: string
     viewLiveTitle: string
     switchToLight: string
     switchToDark: string
@@ -385,8 +400,12 @@ export interface TranslationMessages {
     compactNowBtn: string
     compactSuccess: (prunedMin: number, archivedHour: number, dailyUpserted: number, before: string, after: string) => string
     compactFailed: string
-    retainRecentPrefix: string
-    preserveSummaryLabel: string
+    saveRetentionBtn: string
+    retentionSaved: string
+    retentionArchivalTitle: string
+    dangerZoneTitle: string
+    cleanupLabel: string
+    cleanupOlderThanPrefix: string
     vacuumLabel: string
     pruneExpiredBtn: string
     pruneSuccess: (deleted: number, before: string, after: string) => string
@@ -397,9 +416,19 @@ export interface TranslationMessages {
     updatePasswordBtn: string
     passwordUpdated: string
     passwordUpdateFailed: string
-    pruneConfirmTitle: string
-    pruneConfirmDesc: (days: number, preserveSummary: boolean, vacuum: boolean) => string
+    cleanupConfirmTitle: string
+    cleanupConfirmDesc: (days: number, cutoffDate: string) => string
     pruning: string
     confirmPruneBtn: string
+    resetLabel: string
+    resetDesc: string
+    resetBtn: string
+    resetConfirmTitle: string
+    resetConfirmDesc: string
+    resetTypeHint: string
+    resetting: string
+    confirmResetBtn: string
+    resetSuccess: (deleted: number, before: string, after: string) => string
+    resetFailed: string
   }
 }

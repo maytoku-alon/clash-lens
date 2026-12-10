@@ -843,3 +843,74 @@ func TestTieredCompactionAndUnifiedQueries(t *testing.T) {
 		t.Fatalf("restored ListApps mismatch: err=%v got=%d want=%d", err, restoredApps.TotalBytes, appsBefore.TotalBytes)
 	}
 }
+
+func TestResetStoragePreservesDevicesAndSettings(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "reset.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	dev, _, err := st.CreateDevice(ctx, protocol.CreateDeviceRequest{Name: "Keep-PC", OS: "windows"})
+	if err != nil {
+		t.Fatalf("CreateDevice: %v", err)
+	}
+	if _, err := st.SaveSettings(ctx, protocol.SettingsPayload{
+		MonthlyQuotaGB:      250,
+		ResetDay:            15,
+		BurstThresholdMB:    150,
+		MinuteRetentionDays: 14,
+		HourlyRetentionDays: 60,
+		NodeMultipliers:     []protocol.NodeMultiplierRule{{Pattern: "JP*", Multiplier: 2.0}},
+	}); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+
+	now := time.Now().Unix()
+	bucket := (now / 60) * 60
+	if _, err := st.IngestBatch(ctx, dev.ID, protocol.IngestBatchRequest{
+		BatchID: "reset-seed-1",
+		MinuteTotals: []protocol.MinuteTotalRecord{
+			{BucketTS: bucket, ProxyDown: 5000, ProxyUp: 1000, ConnCount: 4, TunBytes: 6000},
+		},
+		MinuteFlows: []protocol.FlowRecord{
+			{
+				BucketTS: bucket, ProcessName: "chrome.exe", ProcessDisplay: "Chrome",
+				RootDomain: "github.com", Host: "github.com", EgressNode: "JP-01",
+				ProxyGroup: "Proxy", RouteType: "PROXY", InboundMode: "TUN",
+				DownBytes: 5000, UpBytes: 1000, ConnCount: 4,
+			},
+		},
+	}, 480); err != nil {
+		t.Fatalf("IngestBatch: %v", err)
+	}
+
+	res, err := st.ResetStorage(ctx, true)
+	if err != nil {
+		t.Fatalf("ResetStorage: %v", err)
+	}
+	if !res.OK || res.TotalDeletedRows == 0 {
+		t.Fatalf("expected non-zero deleted rows after ResetStorage, got %+v", res)
+	}
+
+	afterStats, err := st.GetStorageStats(ctx)
+	if err != nil {
+		t.Fatalf("GetStorageStats after reset: %v", err)
+	}
+	if afterStats.MinuteTotalsRows != 0 || afterStats.MinuteFlowsRows != 0 ||
+		afterStats.HourlyFlowsRows != 0 || afterStats.DailyFlowsRows != 0 ||
+		afterStats.DailySummaryRows != 0 || afterStats.IngestBatchesRows != 0 {
+		t.Fatalf("expected zero traffic rows after ResetStorage, got %+v", afterStats)
+	}
+
+	devs, err := st.ListDevices(ctx, 480, now)
+	if err != nil || len(devs) != 1 || devs[0].ID != dev.ID {
+		t.Fatalf("expected device %s preserved after ResetStorage, got err=%v devs=%+v", dev.ID, err, devs)
+	}
+	cfg, err := st.GetSettings(ctx)
+	if err != nil || cfg.MonthlyQuotaGB != 250 || cfg.MinuteRetentionDays != 14 || len(cfg.NodeMultipliers) != 1 {
+		t.Fatalf("expected settings preserved after ResetStorage, got err=%v cfg=%+v", err, cfg)
+	}
+}

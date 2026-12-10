@@ -7,6 +7,8 @@ import type {
   StorageCompactResponse,
   StoragePruneRequest,
   StoragePruneResponse,
+  StorageResetRequest,
+  StorageResetResponse,
   StorageStatsResponse,
 } from '../types/api'
 import { localTZOffsetMinutes } from '../utils/format'
@@ -85,6 +87,14 @@ export const deviceApi = {
   },
   compactStorage: async (payload: StorageCompactRequest) => {
     const res = await reqJSON<StorageCompactResponse>('/api/v1/storage/compact', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+    invalidateCache()
+    return res
+  },
+  resetStorage: async (payload: StorageResetRequest) => {
+    const res = await reqJSON<StorageResetResponse>('/api/v1/storage/reset', {
       method: 'POST',
       body: JSON.stringify(payload),
     })

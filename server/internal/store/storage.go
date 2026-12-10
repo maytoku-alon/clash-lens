@@ -376,3 +376,88 @@ func (s *Store) PruneStorage(ctx context.Context, retainDays int, vacuum bool, p
 		Vacuumed:          vacuum && !s.inMem,
 	}, nil
 }
+
+// ResetStorage deletes all historical traffic telemetry while preserving devices, tokens, auth, and settings.
+func (s *Store) ResetStorage(ctx context.Context, vacuum bool) (protocol.StorageResetResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	beforeDB, beforeWAL := s.measureSizes(ctx)
+	beforeBytes := beforeDB + beforeWAL
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return protocol.StorageResetResponse{}, err
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+
+	execDeleteAll := func(table string) (int64, error) {
+		var res sql.Result
+		res, err = tx.ExecContext(ctx, `DELETE FROM `+table)
+		if err != nil {
+			return 0, err
+		}
+		n, rErr := res.RowsAffected()
+		if rErr != nil {
+			return 0, nil
+		}
+		return n, nil
+	}
+
+	delMinFlows, err := execDeleteAll(`traffic_minute_flows`)
+	if err != nil {
+		return protocol.StorageResetResponse{}, err
+	}
+	delMinTotals, err := execDeleteAll(`traffic_minute_totals`)
+	if err != nil {
+		return protocol.StorageResetResponse{}, err
+	}
+	delHourly, err := execDeleteAll(`traffic_hourly_flows`)
+	if err != nil {
+		return protocol.StorageResetResponse{}, err
+	}
+	delDailyFlows, err := execDeleteAll(`traffic_daily_flows`)
+	if err != nil {
+		return protocol.StorageResetResponse{}, err
+	}
+	delDailySummary, err := execDeleteAll(`traffic_daily_summary`)
+	if err != nil {
+		return protocol.StorageResetResponse{}, err
+	}
+	delBatch, err := execDeleteAll(`ingest_batches`)
+	if err != nil {
+		return protocol.StorageResetResponse{}, err
+	}
+
+	if err = tx.Commit(); err != nil {
+		return protocol.StorageResetResponse{}, err
+	}
+
+	if !s.inMem {
+		_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE);`)
+		if vacuum {
+			if _, vErr := s.db.ExecContext(ctx, `VACUUM;`); vErr == nil {
+				_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE);`)
+			}
+		}
+	}
+
+	afterDB, afterWAL := s.measureSizes(ctx)
+	delMinute := delMinFlows + delMinTotals
+	delDaily := delDailyFlows + delDailySummary
+	return protocol.StorageResetResponse{
+		OK:                true,
+		DeletedMinuteRows: delMinute,
+		DeletedHourlyRows: delHourly,
+		DeletedDailyRows:  delDaily,
+		DeletedBatchRows:  delBatch,
+		TotalDeletedRows:  delMinute + delHourly + delDaily + delBatch,
+		BeforeBytes:       beforeBytes,
+		AfterBytes:        afterDB + afterWAL,
+		Vacuumed:          vacuum && !s.inMem,
+	}, nil
+}

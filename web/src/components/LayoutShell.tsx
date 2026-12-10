@@ -21,9 +21,10 @@ import {
 } from 'lucide-react'
 import { useI18n } from '../i18n/I18nProvider'
 import { useTheme } from '../theme/ThemeProvider'
-import type { DeviceInfo, LiveHubSnapshot, RangePreset, TrafficScope } from '../types/api'
+import type { CustomTimeRange, DeviceInfo, LiveHubSnapshot, RangePreset, TrafficScope } from '../types/api'
 import { formatSpeed } from '../utils/format'
 import { AppearancePopover } from './AppearancePopover'
+import { DateRangePicker } from './DateRangePicker'
 
 export type NavTab = 'overview' | 'apps' | 'nodes' | 'live' | 'devices'
 
@@ -37,8 +38,8 @@ interface LayoutShellProps {
   onScopeChange: (s: TrafficScope) => void
   preset: RangePreset
   onPresetChange: (p: RangePreset) => void
-  customDay: string | null
-  onClearCustomDay: () => void
+  customRange: CustomTimeRange | null
+  onCustomRangeChange: (r: CustomTimeRange | null) => void
   live: LiveHubSnapshot | null
   kiosk: boolean
   onToggleKiosk: () => void
@@ -55,7 +56,6 @@ const NAV_ITEMS: { key: NavTab; icon: typeof LayoutDashboard }[] = [
   { key: 'devices', icon: Settings },
 ]
 
-const PRESETS: RangePreset[] = ['1h', '24h', '7d', '30d', '90d', '1y']
 const SIDEBAR_STORAGE_KEY = 'clashlens_sidebar_collapsed'
 
 function readInitialSidebarCollapsed(): boolean {
@@ -92,8 +92,8 @@ export function LayoutShell({
   onScopeChange,
   preset,
   onPresetChange,
-  customDay,
-  onClearCustomDay,
+  customRange,
+  onCustomRangeChange,
   live,
   kiosk,
   onToggleKiosk,
@@ -338,33 +338,13 @@ export function LayoutShell({
                     ))}
                   </div>
 
-                  {/* Range presets or selected day */}
-                  {customDay ? (
-                    <button
-                      type="button"
-                      onClick={onClearCustomDay}
-                      className="cl-btn-accent font-mono text-[11px]"
-                    >
-                      <span>{customDay}</span>
-                      <span className="text-[10px] opacity-80">{m.topbar.clearCustomDay}</span>
-                    </button>
-                  ) : (
-                    <div className="cl-segment">
-                      {PRESETS.map((p) => (
-                        <button
-                          type="button"
-                          key={p}
-                          onClick={() => onPresetChange(p)}
-                          className={`cl-segment-item font-mono ${
-                            preset === p ? 'cl-segment-item-active' : ''
-                          }`}
-                          style={preset === p ? { color: 'var(--cl-accent-primary)' } : undefined}
-                        >
-                          {p}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  {/* Unified Time Range Picker (Presets + Built-in Calendar) */}
+                  <DateRangePicker
+                    preset={preset}
+                    customRange={customRange}
+                    onPresetChange={onPresetChange}
+                    onCustomRangeChange={onCustomRangeChange}
+                  />
                 </>
               )}
 

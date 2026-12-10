@@ -1,5 +1,5 @@
 import type { Language } from '../i18n/types'
-import type { RangePreset } from '../types/api'
+import type { CalendarQuickKey, CustomTimeRange, RangePreset } from '../types/api'
 
 export function formatBytes(bytes: number | undefined | null, decimals = 2): string {
   const b = Number(bytes || 0)
@@ -73,6 +73,94 @@ export function dayDateToRange(dayDate: string): { from: number; to: number } {
   const start = new Date(`${dayDate}T00:00:00`).getTime()
   const from = Math.floor(start / 1000)
   return { from, to: from + 86399 }
+}
+
+export function formatDateYMD(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+export function buildSingleDayRange(dayDate: string): CustomTimeRange {
+  const { from, to } = dayDateToRange(dayDate)
+  return {
+    from,
+    to,
+    label: dayDate,
+    startDate: dayDate,
+    endDate: dayDate,
+    includeTime: false,
+    startTime: '00:00',
+    endTime: '23:59',
+  }
+}
+
+export function buildDateRange(
+  rawStartDate: string,
+  rawEndDate: string,
+  opts?: { includeTime?: boolean; startTime?: string; endTime?: string },
+): CustomTimeRange {
+  const startDate = rawStartDate <= rawEndDate ? rawStartDate : rawEndDate
+  const endDate = rawStartDate <= rawEndDate ? rawEndDate : rawStartDate
+  const includeTime = Boolean(opts?.includeTime)
+  const startTime = opts?.startTime && /^\d{2}:\d{2}$/.test(opts.startTime) ? opts.startTime : '00:00'
+  const endTime = opts?.endTime && /^\d{2}:\d{2}$/.test(opts.endTime) ? opts.endTime : '23:59'
+
+  const fromMs = new Date(`${startDate}T${includeTime ? startTime : '00:00'}:00`).getTime()
+  const toMs = new Date(`${endDate}T${includeTime ? endTime : '23:59'}:59`).getTime()
+  const from = Math.floor(Math.min(fromMs, toMs) / 1000)
+  const to = Math.floor(Math.max(fromMs, toMs) / 1000)
+
+  const shortStart = startDate.slice(5)
+  const shortEnd = endDate.slice(5)
+  let label = startDate === endDate ? startDate : `${shortStart} ~ ${shortEnd}`
+  if (includeTime) {
+    label = `${shortStart} ${startTime} ~ ${shortEnd} ${endTime}`
+  }
+
+  return {
+    from,
+    to,
+    label,
+    startDate,
+    endDate,
+    includeTime,
+    startTime,
+    endTime,
+  }
+}
+
+export function buildQuickCalendarRange(key: CalendarQuickKey, label: string): CustomTimeRange {
+  const now = new Date()
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+
+  let startD: Date
+  let endD: Date
+  if (key === 'yesterday') {
+    startD = new Date(todayStart)
+    startD.setDate(startD.getDate() - 1)
+    endD = new Date(startD)
+  } else if (key === 'thisWeek') {
+    // Monday-first natural week up to today
+    const dayOfWeek = (todayStart.getDay() + 6) % 7
+    startD = new Date(todayStart)
+    startD.setDate(startD.getDate() - dayOfWeek)
+    endD = new Date(todayStart)
+  } else if (key === 'thisMonth') {
+    startD = new Date(todayStart.getFullYear(), todayStart.getMonth(), 1)
+    endD = new Date(todayStart)
+  } else {
+    startD = new Date(todayStart.getFullYear(), todayStart.getMonth() - 1, 1)
+    endD = new Date(todayStart.getFullYear(), todayStart.getMonth(), 0)
+  }
+
+  const startDate = formatDateYMD(startD)
+  const endDate = formatDateYMD(endD)
+  const built = buildDateRange(startDate, endDate)
+  return {
+    ...built,
+    label,
+    quickKey: key,
+  }
 }
 
 export function localTZOffsetMinutes(): number {

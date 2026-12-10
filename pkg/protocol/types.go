@@ -700,3 +700,22 @@ type StorageCompactResponse struct {
 	AfterBytes          int64 `json:"after_bytes"`
 	Vacuumed            bool  `json:"vacuumed"`
 }
+
+// StorageResetRequest wipes all traffic telemetry tables while preserving devices and settings.
+type StorageResetRequest struct {
+	Confirm string `json:"confirm"`
+	Vacuum  bool   `json:"vacuum"`
+}
+
+// StorageResetResponse reports deleted row counts and storage size change after a full telemetry reset.
+type StorageResetResponse struct {
+	OK                bool  `json:"ok"`
+	DeletedMinuteRows int64 `json:"deleted_minute_rows"`
+	DeletedHourlyRows int64 `json:"deleted_hourly_rows"`
+	DeletedDailyRows  int64 `json:"deleted_daily_rows"`
+	DeletedBatchRows  int64 `json:"deleted_batch_rows"`
+	TotalDeletedRows  int64 `json:"total_deleted_rows"`
+	BeforeBytes       int64 `json:"before_bytes"`
+	AfterBytes        int64 `json:"after_bytes"`
+	Vacuumed          bool  `json:"vacuumed"`
+}

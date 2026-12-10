@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { createPortal } from 'react-dom'
 import {
   AlertTriangle,
   Archive,
@@ -14,6 +15,7 @@ import {
   HardDrive,
   KeyRound,
   Plus,
+  RotateCcw,
   Save,
   Shield,
   Terminal,
@@ -30,9 +32,10 @@ import type {
   SettingsPayload,
   StorageCompactResponse,
   StoragePruneResponse,
+  StorageResetResponse,
   StorageStatsResponse,
 } from '../types/api'
-import { formatBytes, formatFullTime, formatRelativeTime } from '../utils/format'
+import { formatBytes, formatDateYMD, formatFullTime, formatRelativeTime } from '../utils/format'
 
 interface DevicesSettingsPageProps {
   devices: DeviceInfo[]
@@ -91,12 +94,14 @@ export function DevicesSettingsPage({
   const [importingBackup, setImportingBackup] = useState(false)
   const [backupNotice, setBackupNotice] = useState<{ ok: boolean; text: string } | null>(null)
 
-  // Storage stats, tiered compaction & prune state
+  // Storage stats, tiered compaction, force cleanup & full reset state
   const [storageStats, setStorageStats] = useState<StorageStatsResponse | null>(null)
   const [storageLoading, setStorageLoading] = useState(false)
   const [retainDays, setRetainDays] = useState(30)
-  const [pruneVacuum, setPruneVacuum] = useState(true)
-  const [preserveSummary, setPreserveSummary] = useState(true)
+  const [compactVacuum, setCompactVacuum] = useState(true)
+  const [savedRetention, setSavedRetention] = useState<{ min: number; hour: number }>({ min: 7, hour: 30 })
+  const [savingRetention, setSavingRetention] = useState(false)
+  const [retentionNotice, setRetentionNotice] = useState<{ ok: boolean; text: string } | null>(null)
   const [compacting, setCompacting] = useState(false)
   const [compactNotice, setCompactNotice] = useState<{
     ok: boolean
@@ -106,6 +111,10 @@ export function DevicesSettingsPage({
   const [confirmPruneOpen, setConfirmPruneOpen] = useState(false)
   const [pruning, setPruning] = useState(false)
   const [pruneNotice, setPruneNotice] = useState<{ ok: boolean; text: string; detail?: StoragePruneResponse } | null>(null)
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false)
+  const [resetConfirmText, setResetConfirmText] = useState('')
+  const [resetting, setResetting] = useState(false)
+  const [resetNotice, setResetNotice] = useState<{ ok: boolean; text: string; detail?: StorageResetResponse } | null>(null)
 
   useEffect(() => {
     setSubTab(initialSubTab)
@@ -126,7 +135,10 @@ export function DevicesSettingsPage({
   useEffect(() => {
     deviceApi
       .getSettings()
-      .then((s) => setSettings(s))
+      .then((s) => {
+        setSettings(s)
+        setSavedRetention({ min: s.minute_retention_days ?? 7, hour: s.hourly_retention_days ?? 30 })
+      })
       .catch(() => {})
     void loadStorageStats()
   }, [])
@@ -220,11 +232,35 @@ export function DevicesSettingsPage({
     try {
       const saved = await deviceApi.saveSettings(settings)
       setSettings(saved)
+      setSavedRetention({ min: saved.minute_retention_days ?? 7, hour: saved.hourly_retention_days ?? 30 })
       setSettingsNotice(m.devices.settingsSaved)
     } catch (err) {
       setSettingsNotice(err instanceof Error ? err.message : m.devices.settingsSaveFailed)
     } finally {
       setSavingSettings(false)
+    }
+  }
+
+  const retentionDirty =
+    (settings.minute_retention_days ?? 7) !== savedRetention.min ||
+    (settings.hourly_retention_days ?? 30) !== savedRetention.hour
+
+  const handleSaveRetention = async () => {
+    setSavingRetention(true)
+    setRetentionNotice(null)
+    try {
+      const saved = await deviceApi.saveSettings(settings)
+      setSettings(saved)
+      setSavedRetention({ min: saved.minute_retention_days ?? 7, hour: saved.hourly_retention_days ?? 30 })
+      setRetentionNotice({ ok: true, text: m.devices.retentionSaved })
+      void loadStorageStats()
+    } catch (err) {
+      setRetentionNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : m.devices.settingsSaveFailed,
+      })
+    } finally {
+      setSavingRetention(false)
     }
   }
 
@@ -262,7 +298,13 @@ export function DevicesSettingsPage({
       onDevicesChanged()
       void loadStorageStats()
       if (res.settings_imported) {
-        deviceApi.getSettings({ force: true }).then((s) => setSettings(s)).catch(() => {})
+        deviceApi
+          .getSettings({ force: true })
+          .then((s) => {
+            setSettings(s)
+            setSavedRetention({ min: s.minute_retention_days ?? 7, hour: s.hourly_retention_days ?? 30 })
+          })
+          .catch(() => {})
       }
     } catch (err) {
       setBackupNotice({
@@ -280,10 +322,15 @@ export function DevicesSettingsPage({
     try {
       const minDays = settings.minute_retention_days ?? 7
       const hourDays = settings.hourly_retention_days ?? 30
+      if (retentionDirty) {
+        const saved = await deviceApi.saveSettings(settings)
+        setSettings(saved)
+        setSavedRetention({ min: saved.minute_retention_days ?? 7, hour: saved.hourly_retention_days ?? 30 })
+      }
       const res = await deviceApi.compactStorage({
         minute_retain_days: minDays,
         hourly_retain_days: hourDays,
-        vacuum: pruneVacuum,
+        vacuum: compactVacuum,
       })
       setCompactNotice({
         ok: true,
@@ -315,8 +362,8 @@ export function DevicesSettingsPage({
     try {
       const res = await deviceApi.pruneStorage({
         retain_days: safeDays,
-        vacuum: pruneVacuum,
-        preserve_summary: preserveSummary,
+        vacuum: true,
+        preserve_summary: false,
       })
       setPruneNotice({
         ok: true,
@@ -340,6 +387,41 @@ export function DevicesSettingsPage({
       setPruning(false)
     }
   }
+
+  const handleConfirmReset = async () => {
+    if (resetConfirmText.trim() !== 'RESET') return
+    setResetting(true)
+    setResetNotice(null)
+    try {
+      const res = await deviceApi.resetStorage({
+        confirm: resetConfirmText.trim(),
+        vacuum: true,
+      })
+      setResetNotice({
+        ok: true,
+        text: m.devices.resetSuccess(
+          res.total_deleted_rows,
+          formatBytes(res.before_bytes),
+          formatBytes(res.after_bytes),
+        ),
+        detail: res,
+      })
+      setConfirmResetOpen(false)
+      setResetConfirmText('')
+      onDevicesChanged()
+      void loadStorageStats()
+    } catch (err) {
+      setResetNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : m.devices.resetFailed,
+      })
+      setConfirmResetOpen(false)
+    } finally {
+      setResetting(false)
+    }
+  }
+
+  const cleanupCutoffDate = formatDateYMD(new Date(Date.now() - retainDays * 86400 * 1000))
 
   const buildStarterCommand = (osName: string, tokenVal: string) => {
     if (osName === 'linux' || osName === 'darwin') {
@@ -746,87 +828,52 @@ export function DevicesSettingsPage({
           </div>
         </div>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {/* Quota & Multipliers & Aliases */}
-          <form onSubmit={handleSaveSettings} className="cl-card space-y-4 rounded-xl p-4 sm:p-5">
-            <h2 className="text-sm font-semibold">{m.devices.settingsTitle}</h2>
+        <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+          {/* Left Column: Rules & Security (Quota / Multipliers / Aliases + Privacy + Password) */}
+          <div className="space-y-4">
+            <form onSubmit={handleSaveSettings} className="cl-card h-fit space-y-4 rounded-xl p-4 sm:p-5">
+              <h2 className="text-sm font-semibold">{m.devices.settingsTitle}</h2>
 
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-xs text-[var(--cl-text-muted)]">{m.devices.quotaGbLabel}</label>
-                <input
-                  type="number"
-                  step="1"
-                  min="0"
-                  value={settings.monthly_quota_gb}
-                  onChange={(e) =>
-                    setSettings({ ...settings, monthly_quota_gb: Number(e.target.value) || 0 })
-                  }
-                  className="cl-input w-full font-mono"
-                />
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs text-[var(--cl-text-muted)]">{m.devices.quotaGbLabel}</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    value={settings.monthly_quota_gb}
+                    onChange={(e) =>
+                      setSettings({ ...settings, monthly_quota_gb: Number(e.target.value) || 0 })
+                    }
+                    className="cl-input w-full font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-[var(--cl-text-muted)]">{m.devices.resetDayLabel}</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="28"
+                    value={settings.reset_day}
+                    onChange={(e) =>
+                      setSettings({ ...settings, reset_day: Math.min(28, Math.max(1, Number(e.target.value) || 1)) })
+                    }
+                    className="cl-input w-full font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-[var(--cl-text-muted)]">{m.devices.burstMbLabel}</label>
+                  <input
+                    type="number"
+                    min="10"
+                    value={settings.burst_threshold_mb}
+                    onChange={(e) =>
+                      setSettings({ ...settings, burst_threshold_mb: Number(e.target.value) || 200 })
+                    }
+                    className="cl-input w-full font-mono"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="mb-1 block text-xs text-[var(--cl-text-muted)]">{m.devices.resetDayLabel}</label>
-                <input
-                  type="number"
-                  min="1"
-                  max="28"
-                  value={settings.reset_day}
-                  onChange={(e) =>
-                    setSettings({ ...settings, reset_day: Math.min(28, Math.max(1, Number(e.target.value) || 1)) })
-                  }
-                  className="cl-input w-full font-mono"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-[var(--cl-text-muted)]">{m.devices.burstMbLabel}</label>
-                <input
-                  type="number"
-                  min="10"
-                  value={settings.burst_threshold_mb}
-                  onChange={(e) =>
-                    setSettings({ ...settings, burst_threshold_mb: Number(e.target.value) || 200 })
-                  }
-                  className="cl-input w-full font-mono"
-                />
-              </div>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs text-[var(--cl-text-muted)]">{m.devices.minuteRetentionLabel}</label>
-                <select
-                  value={settings.minute_retention_days ?? 7}
-                  onChange={(e) => {
-                    const minDays = Number(e.target.value) || 7
-                    const h = Math.max(minDays, settings.hourly_retention_days ?? 30)
-                    setSettings({ ...settings, minute_retention_days: minDays, hourly_retention_days: h })
-                  }}
-                  className="cl-input w-full font-mono"
-                >
-                  <option value={3}>{m.devices.minuteRetention3}</option>
-                  <option value={7}>{m.devices.minuteRetention7}</option>
-                  <option value={14}>{m.common.daysSuffix(14)}</option>
-                  <option value={30}>{m.common.daysSuffix(30)}</option>
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-[var(--cl-text-muted)]">{m.devices.hourlyRetentionLabel}</label>
-                <select
-                  value={settings.hourly_retention_days ?? 30}
-                  onChange={(e) =>
-                    setSettings({ ...settings, hourly_retention_days: Number(e.target.value) || 30 })
-                  }
-                  className="cl-input w-full font-mono"
-                >
-                  <option value={14}>{m.common.daysSuffix(14)}</option>
-                  <option value={30}>{m.devices.hourlyRetention30}</option>
-                  <option value={60}>{m.common.daysSuffix(60)}</option>
-                  <option value={90}>{m.common.daysSuffix(90)}</option>
-                  <option value={180}>{m.common.daysSuffix(180)}</option>
-                </select>
-              </div>
-            </div>
 
             {/* Multipliers */}
             <div>
@@ -962,85 +1009,69 @@ export function DevicesSettingsPage({
             </button>
           </form>
 
-          <div className="space-y-4">
-            {/* Backup Export / Cross-Machine Import Card */}
-            <div className="cl-card space-y-3 rounded-xl p-4 sm:p-5">
+          {/* Privacy Mask Mode Card */}
+          <div className="cl-card flex items-center justify-between gap-3 rounded-xl p-4 sm:p-5">
+            <div className="flex items-start gap-2.5">
+              <Shield className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--cl-accent-primary)' }} />
+              <div>
+                <h2 className="text-sm font-semibold">{m.devices.privacyTitle}</h2>
+                <p className="mt-0.5 text-xs text-[var(--cl-text-muted)]">{m.devices.privacyDesc}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={togglePrivacyMode}
+              className={privacyMode ? 'cl-btn-accent !h-8 shrink-0' : 'cl-btn-secondary !h-8 shrink-0'}
+            >
+              {privacyMode ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              {privacyMode ? m.devices.privacyEnabledBtn : m.devices.privacyEnableBtn}
+            </button>
+          </div>
+
+          {/* Security Password Card */}
+          {!localMode && (
+            <form onSubmit={handleChangePwd} className="cl-card h-fit space-y-3 rounded-xl p-4 sm:p-5">
               <div className="flex items-center gap-2">
-                <Database className="h-4 w-4" style={{ color: 'var(--cl-accent-primary)' }} />
-                <h2 className="text-sm font-semibold">{m.devices.backupTitle}</h2>
+                <KeyRound className="h-4 w-4" style={{ color: 'var(--cl-accent-primary)' }} />
+                <h2 className="text-sm font-semibold">{m.devices.passwordTitle}</h2>
               </div>
-              <p className="text-xs leading-relaxed text-[var(--cl-text-muted)]">{m.devices.backupDesc}</p>
-
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--cl-text-muted)]">
+              <div>
+                <label className="mb-1 block text-xs text-[var(--cl-text-muted)]">{m.devices.oldPasswordLabel}</label>
                 <input
-                  type="checkbox"
-                  checked={mergeSettings}
-                  onChange={(e) => setMergeSettings(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded"
-                  style={{ accentColor: 'var(--cl-accent-primary)' }}
+                  type="password"
+                  value={oldPwd}
+                  onChange={(e) => setOldPwd(e.target.value)}
+                  className="cl-input w-full"
                 />
-                <span>{m.devices.importOverwriteSettings}</span>
-              </label>
-
-              <input
-                ref={importInputRef}
-                type="file"
-                accept=".gz,.json,application/gzip,application/json"
-                onChange={(e) => void handleImportFileChange(e)}
-                className="hidden"
-              />
-
-              <div className="flex flex-wrap items-center gap-2">
-                <a
-                  href={deviceApi.exportBackupUrl()}
-                  download
-                  className="cl-btn-secondary !h-8"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  {m.devices.exportBackupBtn}
-                </a>
-                <button
-                  type="button"
-                  disabled={importingBackup}
-                  onClick={() => importInputRef.current?.click()}
-                  className="cl-btn-primary !h-8"
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  {importingBackup ? m.devices.importingBackup : m.devices.importBackupBtn}
-                </button>
               </div>
-
-              {backupNotice && (
-                <div
-                  className="text-xs"
-                  style={{ color: backupNotice.ok ? 'var(--cl-status-success)' : 'var(--cl-status-danger)' }}
-                >
-                  {backupNotice.text}
+              <div>
+                <label className="mb-1 block text-xs text-[var(--cl-text-muted)]">{m.devices.newPasswordLabel}</label>
+                <input
+                  type="password"
+                  value={newPwd}
+                  onChange={(e) => setNewPwd(e.target.value)}
+                  className="cl-input w-full"
+                />
+              </div>
+              {pwdMsg && (
+                <div className="text-xs" style={{ color: 'var(--cl-status-success)' }}>
+                  {pwdMsg}
                 </div>
               )}
-            </div>
-
-            {/* Privacy Mask Mode Card */}
-            <div className="cl-card flex items-center justify-between gap-3 rounded-xl p-4 sm:p-5">
-              <div className="flex items-start gap-2.5">
-                <Shield className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--cl-accent-primary)' }} />
-                <div>
-                  <h2 className="text-sm font-semibold">{m.devices.privacyTitle}</h2>
-                  <p className="mt-0.5 text-xs text-[var(--cl-text-muted)]">{m.devices.privacyDesc}</p>
-                </div>
-              </div>
               <button
-                type="button"
-                onClick={togglePrivacyMode}
-                className={privacyMode ? 'cl-btn-accent !h-8 shrink-0' : 'cl-btn-secondary !h-8 shrink-0'}
+                type="submit"
+                className="cl-btn-secondary !h-8"
               >
-                {privacyMode ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                {privacyMode ? m.devices.privacyEnabledBtn : m.devices.privacyEnableBtn}
+                {m.devices.updatePasswordBtn}
               </button>
-            </div>
+            </form>
+          )}
+          </div>
 
-            {/* Storage Stats, Lossless Archival & Prune Card */}
-            <div className="cl-card space-y-3 rounded-xl p-4 sm:p-5">
+          {/* Right Column: Data Lifecycle Center (Storage Maintenance + Backup & Migration) */}
+          <div className="space-y-4">
+            {/* Storage Stats, Lossless Archival, Force Cleanup & Full Reset Card */}
+            <div className="cl-card space-y-3.5 rounded-xl p-4 sm:p-5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <HardDrive className="h-4 w-4" style={{ color: 'var(--cl-accent-primary)' }} />
@@ -1107,171 +1138,369 @@ export function DevicesSettingsPage({
                 <div className="text-xs text-[var(--cl-text-muted)]">{m.devices.storageLoading}</div>
               )}
 
+              {/* Tier 1: Lossless Retention Policy & Archival Compaction */}
               <div
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2.5"
+                className="space-y-2.5 rounded-lg border p-3"
                 style={{ borderColor: 'var(--cl-border-subtle)', backgroundColor: 'var(--cl-bg-sidebar)' }}
               >
-                <div className="min-w-0 flex-1 text-[11px] text-[var(--cl-text-muted)]">
+                <div className="text-xs font-semibold">{m.devices.retentionArchivalTitle}</div>
+
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[var(--cl-text-muted)]">
+                      {m.devices.minuteRetentionLabel}
+                    </label>
+                    <select
+                      data-testid="minute-retention-select"
+                      value={settings.minute_retention_days ?? 7}
+                      onChange={(e) => {
+                        const minDays = Number(e.target.value) || 7
+                        const h = Math.max(minDays, settings.hourly_retention_days ?? 30)
+                        setSettings({ ...settings, minute_retention_days: minDays, hourly_retention_days: h })
+                      }}
+                      className="cl-input !h-8 w-full font-mono"
+                    >
+                      <option value={3}>{m.devices.minuteRetention3}</option>
+                      <option value={7}>{m.devices.minuteRetention7}</option>
+                      <option value={14}>{m.common.daysSuffix(14)}</option>
+                      <option value={30}>{m.common.daysSuffix(30)}</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[var(--cl-text-muted)]">
+                      {m.devices.hourlyRetentionLabel}
+                    </label>
+                    <select
+                      data-testid="hourly-retention-select"
+                      value={settings.hourly_retention_days ?? 30}
+                      onChange={(e) =>
+                        setSettings({ ...settings, hourly_retention_days: Number(e.target.value) || 30 })
+                      }
+                      className="cl-input !h-8 w-full font-mono"
+                    >
+                      <option value={14}>{m.common.daysSuffix(14)}</option>
+                      <option value={30}>{m.devices.hourlyRetention30}</option>
+                      <option value={60}>{m.common.daysSuffix(60)}</option>
+                      <option value={90}>{m.common.daysSuffix(90)}</option>
+                      <option value={180}>{m.common.daysSuffix(180)}</option>
+                    </select>
+                  </div>
+                </div>
+
+                <p className="text-[11px] leading-relaxed text-[var(--cl-text-muted)]">
                   {m.devices.compactDesc(settings.minute_retention_days ?? 7, settings.hourly_retention_days ?? 30)}
-                </div>
-                <button
-                  type="button"
-                  data-testid="compact-storage-btn"
-                  onClick={() => void handleCompactStorage()}
-                  disabled={compacting}
-                  className="cl-btn-accent !h-7 shrink-0"
-                >
-                  <Archive className="h-3 w-3" />
-                  {compacting ? m.devices.compacting : m.devices.compactNowBtn}
-                </button>
-              </div>
+                </p>
 
-              {compactNotice && (
-                <div
-                  data-testid="compact-storage-notice"
-                  className="text-xs"
-                  style={{ color: compactNotice.ok ? 'var(--cl-status-success)' : 'var(--cl-status-danger)' }}
-                >
-                  {compactNotice.text}
-                </div>
-              )}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--cl-text-muted)]">
+                    <input
+                      type="checkbox"
+                      checked={compactVacuum}
+                      onChange={(e) => setCompactVacuum(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded"
+                      style={{ accentColor: 'var(--cl-accent-primary)' }}
+                    />
+                    <span>{m.devices.vacuumLabel}</span>
+                  </label>
 
-              <div className="flex flex-wrap items-center gap-2.5 border-t pt-2.5" style={{ borderColor: 'var(--cl-border-subtle)' }}>
-                <label className="flex items-center gap-1.5 text-xs text-[var(--cl-text-muted)]">
-                  <span>{m.devices.retainRecentPrefix}</span>
-                  <select
-                    value={retainDays}
-                    onChange={(e) => setRetainDays(Math.max(7, Number(e.target.value) || 30))}
-                    className="cl-input !h-7 px-2 font-mono text-xs"
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="save-retention-btn"
+                      onClick={() => void handleSaveRetention()}
+                      disabled={savingRetention || !retentionDirty}
+                      className="cl-btn-secondary !h-7"
+                    >
+                      <Save className="h-3 w-3" />
+                      {savingRetention ? m.devices.savingSettings : m.devices.saveRetentionBtn}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="compact-storage-btn"
+                      onClick={() => void handleCompactStorage()}
+                      disabled={compacting}
+                      className="cl-btn-accent !h-7"
+                    >
+                      <Archive className="h-3 w-3" />
+                      {compacting ? m.devices.compacting : m.devices.compactNowBtn}
+                    </button>
+                  </div>
+                </div>
+
+                {retentionNotice && (
+                  <div
+                    className="text-xs"
+                    style={{ color: retentionNotice.ok ? 'var(--cl-status-success)' : 'var(--cl-status-danger)' }}
                   >
-                    <option value={7}>{m.common.daysSuffix(7)}</option>
-                    <option value={14}>{m.common.daysSuffix(14)}</option>
-                    <option value={30}>{m.common.daysSuffix(30)}</option>
-                    <option value={90}>{m.common.daysSuffix(90)}</option>
-                    <option value={180}>{m.common.daysSuffix(180)}</option>
-                    <option value={365}>{m.common.daysSuffix(365)}</option>
-                  </select>
-                </label>
-
-                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--cl-text-muted)]">
-                  <input
-                    type="checkbox"
-                    checked={preserveSummary}
-                    onChange={(e) => setPreserveSummary(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded"
-                    style={{ accentColor: 'var(--cl-accent-primary)' }}
-                  />
-                  <span>{m.devices.preserveSummaryLabel}</span>
-                </label>
-
-                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--cl-text-muted)]">
-                  <input
-                    type="checkbox"
-                    checked={pruneVacuum}
-                    onChange={(e) => setPruneVacuum(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded"
-                    style={{ accentColor: 'var(--cl-accent-primary)' }}
-                  />
-                  <span>{m.devices.vacuumLabel}</span>
-                </label>
-
-                <button
-                  type="button"
-                  onClick={() => setConfirmPruneOpen(true)}
-                  disabled={pruning}
-                  className="cl-btn-secondary !h-7 hover:border-rose-500/40 hover:text-rose-400"
-                >
-                  <Trash2 className="h-3 w-3" />
-                  {m.devices.pruneExpiredBtn}
-                </button>
-              </div>
-
-              {pruneNotice && (
-                <div
-                  className="text-xs"
-                  style={{ color: pruneNotice.ok ? 'var(--cl-status-success)' : 'var(--cl-status-danger)' }}
-                >
-                  {pruneNotice.text}
-                </div>
-              )}
-            </div>
-
-            {/* Security Password Card */}
-            {!localMode && (
-              <form onSubmit={handleChangePwd} className="cl-card h-fit space-y-3 rounded-xl p-4 sm:p-5">
-                <div className="flex items-center gap-2">
-                  <KeyRound className="h-4 w-4" style={{ color: 'var(--cl-accent-primary)' }} />
-                  <h2 className="text-sm font-semibold">{m.devices.passwordTitle}</h2>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs text-[var(--cl-text-muted)]">{m.devices.oldPasswordLabel}</label>
-                  <input
-                    type="password"
-                    value={oldPwd}
-                    onChange={(e) => setOldPwd(e.target.value)}
-                    className="cl-input w-full"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs text-[var(--cl-text-muted)]">{m.devices.newPasswordLabel}</label>
-                  <input
-                    type="password"
-                    value={newPwd}
-                    onChange={(e) => setNewPwd(e.target.value)}
-                    className="cl-input w-full"
-                  />
-                </div>
-                {pwdMsg && (
-                  <div className="text-xs" style={{ color: 'var(--cl-status-success)' }}>
-                    {pwdMsg}
+                    {retentionNotice.text}
                   </div>
                 )}
-                <button
-                  type="submit"
+
+                {compactNotice && (
+                  <div
+                    data-testid="compact-storage-notice"
+                    className="text-xs"
+                    style={{ color: compactNotice.ok ? 'var(--cl-status-success)' : 'var(--cl-status-danger)' }}
+                  >
+                    {compactNotice.text}
+                  </div>
+                )}
+              </div>
+
+              {/* Tier 2 & 3: Danger Zone (Force Cleanup & Full Reset) */}
+              <div
+                data-testid="storage-danger-zone"
+                className="space-y-3 rounded-lg border p-3"
+                style={{
+                  borderColor: 'rgba(244, 63, 94, 0.28)',
+                  backgroundColor: 'rgba(244, 63, 94, 0.04)',
+                }}
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--cl-status-danger)' }}>
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{m.devices.dangerZoneTitle}</span>
+                </div>
+
+                {/* Tier 2: Force Time-Range Cleanup */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-medium text-[var(--cl-text-primary)]">{m.devices.cleanupLabel}</span>
+                    <span className="text-[var(--cl-text-muted)]">{m.devices.cleanupOlderThanPrefix}</span>
+                    <select
+                      data-testid="cleanup-days-select"
+                      value={retainDays}
+                      onChange={(e) => setRetainDays(Math.max(7, Number(e.target.value) || 30))}
+                      className="cl-input !h-7 px-2 font-mono text-xs"
+                    >
+                      <option value={7}>{m.common.daysSuffix(7)}</option>
+                      <option value={14}>{m.common.daysSuffix(14)}</option>
+                      <option value={30}>{m.common.daysSuffix(30)}</option>
+                      <option value={90}>{m.common.daysSuffix(90)}</option>
+                      <option value={180}>{m.common.daysSuffix(180)}</option>
+                      <option value={365}>{m.common.daysSuffix(365)}</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="open-cleanup-modal-btn"
+                    onClick={() => setConfirmPruneOpen(true)}
+                    disabled={pruning}
+                    className="cl-btn-secondary !h-7 shrink-0 hover:border-rose-500/50 hover:text-rose-400"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    {m.devices.pruneExpiredBtn}
+                  </button>
+                </div>
+
+                {/* Tier 3: Full Data Reset */}
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5"
+                  style={{ borderColor: 'rgba(244, 63, 94, 0.18)' }}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium text-[var(--cl-text-primary)]">{m.devices.resetLabel}</div>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--cl-text-muted)]">
+                      {m.devices.resetDesc}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="open-reset-modal-btn"
+                    onClick={() => {
+                      setResetConfirmText('')
+                      setConfirmResetOpen(true)
+                    }}
+                    disabled={resetting}
+                    className="cl-btn-secondary !h-7 shrink-0 border-rose-500/40 text-rose-400 hover:bg-rose-500/10"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    {m.devices.resetBtn}
+                  </button>
+                </div>
+
+                {pruneNotice && (
+                  <div
+                    className="text-xs"
+                    style={{ color: pruneNotice.ok ? 'var(--cl-status-success)' : 'var(--cl-status-danger)' }}
+                  >
+                    {pruneNotice.text}
+                  </div>
+                )}
+                {resetNotice && (
+                  <div
+                    className="text-xs"
+                    style={{ color: resetNotice.ok ? 'var(--cl-status-success)' : 'var(--cl-status-danger)' }}
+                  >
+                    {resetNotice.text}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Backup Export / Cross-Machine Import Card */}
+            <div className="cl-card space-y-3 rounded-xl p-4 sm:p-5">
+              <div className="flex items-center gap-2">
+                <Database className="h-4 w-4" style={{ color: 'var(--cl-accent-primary)' }} />
+                <h2 className="text-sm font-semibold">{m.devices.backupTitle}</h2>
+              </div>
+              <p className="text-xs leading-relaxed text-[var(--cl-text-muted)]">{m.devices.backupDesc}</p>
+
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--cl-text-muted)]">
+                <input
+                  type="checkbox"
+                  checked={mergeSettings}
+                  onChange={(e) => setMergeSettings(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded"
+                  style={{ accentColor: 'var(--cl-accent-primary)' }}
+                />
+                <span>{m.devices.importOverwriteSettings}</span>
+              </label>
+
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".gz,.json,application/gzip,application/json"
+                onChange={(e) => void handleImportFileChange(e)}
+                className="hidden"
+              />
+
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={deviceApi.exportBackupUrl()}
+                  download
                   className="cl-btn-secondary !h-8"
                 >
-                  {m.devices.updatePasswordBtn}
+                  <Download className="h-3.5 w-3.5" />
+                  {m.devices.exportBackupBtn}
+                </a>
+                <button
+                  type="button"
+                  disabled={importingBackup}
+                  onClick={() => importInputRef.current?.click()}
+                  className="cl-btn-primary !h-8"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  {importingBackup ? m.devices.importingBackup : m.devices.importBackupBtn}
                 </button>
-              </form>
-            )}
+              </div>
+
+              {backupNotice && (
+                <div
+                  className="text-xs"
+                  style={{ color: backupNotice.ok ? 'var(--cl-status-success)' : 'var(--cl-status-danger)' }}
+                >
+                  {backupNotice.text}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* Two-step Prune Confirmation Modal */}
-      {confirmPruneOpen && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <div className="cl-popover w-full max-w-md rounded-xl border p-5 shadow-2xl">
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" style={{ color: 'var(--cl-status-warning)' }} />
-              <div className="space-y-2">
-                <h3 className="text-sm font-semibold">{m.devices.pruneConfirmTitle}</h3>
-                <p className="text-xs leading-relaxed text-[var(--cl-text-muted)]">
-                  {m.devices.pruneConfirmDesc(retainDays, preserveSummary, pruneVacuum)}
-                </p>
+      {/* Two-step Force Cleanup Confirmation Modal */}
+      {confirmPruneOpen &&
+        createPortal(
+          <div
+            data-testid="cleanup-confirm-modal"
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+            onMouseDown={(e) => {
+              if (!pruning && e.target === e.currentTarget) setConfirmPruneOpen(false)
+            }}
+          >
+            <div className="cl-popover w-full max-w-md rounded-xl border p-5 shadow-2xl">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" style={{ color: 'var(--cl-status-danger)' }} />
+                <div className="space-y-2">
+                  <h3 className="text-sm font-semibold">{m.devices.cleanupConfirmTitle}</h3>
+                  <p className="text-xs leading-relaxed text-[var(--cl-text-muted)]">
+                    {m.devices.cleanupConfirmDesc(retainDays, cleanupCutoffDate)}
+                  </p>
+                </div>
+              </div>
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={pruning}
+                  onClick={() => setConfirmPruneOpen(false)}
+                  className="cl-btn-secondary !h-8"
+                >
+                  {m.common.cancel}
+                </button>
+                <button
+                  type="button"
+                  data-testid="confirm-cleanup-btn"
+                  disabled={pruning}
+                  onClick={() => void handleConfirmPrune()}
+                  className="cl-btn-primary !h-8"
+                >
+                  {pruning ? m.devices.pruning : m.devices.confirmPruneBtn}
+                </button>
               </div>
             </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={pruning}
-                onClick={() => setConfirmPruneOpen(false)}
-                className="cl-btn-secondary !h-8"
-              >
-                {m.common.cancel}
-              </button>
-              <button
-                type="button"
-                disabled={pruning}
-                onClick={() => void handleConfirmPrune()}
-                className="cl-btn-primary !h-8"
-              >
-                {pruning ? m.devices.pruning : m.devices.confirmPruneBtn}
-              </button>
+          </div>,
+          document.body,
+        )}
+
+      {/* Two-step Full Data Reset Confirmation Modal */}
+      {confirmResetOpen &&
+        createPortal(
+          <div
+            data-testid="reset-confirm-modal"
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+            onMouseDown={(e) => {
+              if (!resetting && e.target === e.currentTarget) setConfirmResetOpen(false)
+            }}
+          >
+            <div className="cl-popover w-full max-w-md rounded-xl border p-5 shadow-2xl">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" style={{ color: 'var(--cl-status-danger)' }} />
+                <div className="min-w-0 flex-1 space-y-2.5">
+                  <h3 className="text-sm font-semibold">{m.devices.resetConfirmTitle}</h3>
+                  <p className="text-xs leading-relaxed text-[var(--cl-text-muted)]">
+                    {m.devices.resetConfirmDesc}
+                  </p>
+                  <div className="space-y-1.5 pt-1">
+                    <label className="block text-xs font-medium text-[var(--cl-text-secondary)]">
+                      {m.devices.resetTypeHint}
+                    </label>
+                    <input
+                      type="text"
+                      data-testid="reset-confirm-input"
+                      value={resetConfirmText}
+                      onChange={(e) => setResetConfirmText(e.target.value)}
+                      placeholder="RESET"
+                      className="cl-input w-full font-mono uppercase"
+                      autoFocus
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => {
+                    setConfirmResetOpen(false)
+                    setResetConfirmText('')
+                  }}
+                  className="cl-btn-secondary !h-8"
+                >
+                  {m.common.cancel}
+                </button>
+                <button
+                  type="button"
+                  data-testid="confirm-reset-btn"
+                  disabled={resetting || resetConfirmText.trim() !== 'RESET'}
+                  onClick={() => void handleConfirmReset()}
+                  className="cl-btn-primary !h-8"
+                >
+                  {resetting ? m.devices.resetting : m.devices.confirmResetBtn}
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   )
 }

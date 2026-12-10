@@ -12,12 +12,13 @@ import { NodesQuotaPage } from './pages/NodesQuotaPage'
 import { OverviewPage } from './pages/OverviewPage'
 import type {
   AuthStatusResponse,
+  CustomTimeRange,
   DeviceInfo,
   LiveHubSnapshot,
   RangePreset,
   TrafficScope,
 } from './types/api'
-import { dayDateToRange, presetToRange } from './utils/format'
+import { buildSingleDayRange, presetToRange } from './utils/format'
 
 export function App() {
   const { m, ensureCatalogLoaded } = useI18n()
@@ -27,7 +28,7 @@ export function App() {
   const [selectedDeviceId, setSelectedDeviceId] = useState('all')
   const [scope, setScope] = useState<TrafficScope>('all')
   const [preset, setPreset] = useState<RangePreset>('24h')
-  const [customDay, setCustomDay] = useState<string | null>(null)
+  const [customRange, setCustomRange] = useState<CustomTimeRange | null>(null)
   const [tickNow, setTickNow] = useState(() => Math.floor(Date.now() / 1000))
 
   // Cross-page deep link into AppsExplorer
@@ -126,14 +127,13 @@ export function App() {
   }, [auth?.authenticated])
 
   const query = useMemo(() => {
-    if (customDay) {
-      const r = dayDateToRange(customDay)
-      return { deviceId: selectedDeviceId, scope, from: r.from, to: r.to }
+    if (customRange) {
+      return { deviceId: selectedDeviceId, scope, from: customRange.from, to: customRange.to }
     }
     const r = presetToRange(preset)
     void tickNow
     return { deviceId: selectedDeviceId, scope, from: r.from, to: r.to }
-  }, [selectedDeviceId, scope, preset, customDay, tickNow])
+  }, [selectedDeviceId, scope, preset, customRange, tickNow])
 
   const handleToggleKiosk = () => {
     if (!document.fullscreenElement) {
@@ -186,11 +186,11 @@ export function App() {
       onScopeChange={setScope}
       preset={preset}
       onPresetChange={(p) => {
-        setCustomDay(null)
+        setCustomRange(null)
         setPreset(p)
       }}
-      customDay={customDay}
-      onClearCustomDay={() => setCustomDay(null)}
+      customRange={customRange}
+      onCustomRangeChange={setCustomRange}
       live={live}
       kiosk={kiosk}
       onToggleKiosk={handleToggleKiosk}
@@ -202,7 +202,7 @@ export function App() {
           query={query}
           live={live}
           rateHistory={rateHistory}
-          onSelectDay={(dateStr) => setCustomDay(dateStr)}
+          onSelectDay={(dateStr) => setCustomRange(buildSingleDayRange(dateStr))}
           onOpenApp={openAppDetail}
           onOpenDomain={openDomainDetail}
         />

@@ -2,7 +2,20 @@ export type RouteType = 'PROXY' | 'DIRECT' | 'REJECT'
 export type InboundMode = 'TUN' | 'PROXY_PORT' | 'INNER'
 export type TrafficScope = 'all' | 'proxy' | 'direct'
 export type RangePreset = '1h' | '24h' | '7d' | '30d' | '90d' | '1y'
+export type CalendarQuickKey = 'yesterday' | 'thisWeek' | 'thisMonth' | 'lastMonth'
 export type GroupByDim = 'process' | 'domain' | 'device' | 'node' | 'direction'
+
+export interface CustomTimeRange {
+  from: number
+  to: number
+  label: string
+  startDate: string
+  endDate: string
+  includeTime?: boolean
+  startTime?: string
+  endTime?: string
+  quickKey?: CalendarQuickKey
+}
 
 export interface AuthStatusResponse {
   initialized: boolean
@@ -96,6 +109,23 @@ export interface StorageCompactResponse {
   archived_hourly_rows: number
   daily_flows_upserted: number
   folded_tail_hourly: number
+  before_bytes: number
+  after_bytes: number
+  vacuumed: boolean
+}
+
+export interface StorageResetRequest {
+  confirm: string
+  vacuum: boolean
+}
+
+export interface StorageResetResponse {
+  ok: boolean
+  deleted_minute_rows: number
+  deleted_hourly_rows: number
+  deleted_daily_rows: number
+  deleted_batch_rows: number
+  total_deleted_rows: number
   before_bytes: number
   after_bytes: number
   vacuumed: boolean
@@ -496,6 +526,23 @@ export interface StorageCompactResponse {
   archived_hourly_rows: number
   daily_flows_upserted: number
   folded_tail_hourly: number
+  before_bytes: number
+  after_bytes: number
+  vacuumed: boolean
+}
+
+export interface StorageResetRequest {
+  confirm: string
+  vacuum: boolean
+}
+
+export interface StorageResetResponse {
+  ok: boolean
+  deleted_minute_rows: number
+  deleted_hourly_rows: number
+  deleted_daily_rows: number
+  deleted_batch_rows: number
+  total_deleted_rows: number
   before_bytes: number
   after_bytes: number
   vacuumed: boolean
