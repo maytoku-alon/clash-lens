@@ -1,4 +1,5 @@
 import type {
+  AlertsResponse,
   AppDetailResponse,
   AppsListResponse,
   BurstsResponse,
@@ -8,6 +9,7 @@ import type {
   HeatmapResponse,
   LiveHubSnapshot,
   OverviewResponse,
+  StatementResponse,
   TimeseriesResponse,
   TrafficScope,
 } from '../types/api'
@@ -118,6 +120,26 @@ export const trafficApi = {
         scope: q.scope,
         from: q.from,
         to: q.to,
+        tz_offset: localTZOffsetMinutes(),
+      })}`,
+      opts,
+    ),
+
+  statement: (q: QueryParams, opts?: FetchOptions) =>
+    cachedGetJSON<StatementResponse>(
+      `/api/v1/analytics/statement?${qs({
+        device_id: q.deviceId,
+        scope: q.scope,
+        from: q.from,
+        to: q.to,
+        tz_offset: localTZOffsetMinutes(),
+      })}`,
+      opts,
+    ),
+
+  alerts: (opts?: FetchOptions) =>
+    cachedGetJSON<AlertsResponse>(
+      `/api/v1/alerts?${qs({
         tz_offset: localTZOffsetMinutes(),
       })}`,
       opts,

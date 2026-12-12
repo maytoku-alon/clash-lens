@@ -719,3 +719,196 @@ type StorageResetResponse struct {
 	AfterBytes        int64 `json:"after_bytes"`
 	Vacuumed          bool  `json:"vacuumed"`
 }
+
+// StatementMeta describes the statement identifier, selected period, previous baseline window, and scope.
+type StatementMeta struct {
+	StatementNo         string `json:"statement_no"`
+	PeriodStart         string `json:"period_start"`
+	PeriodEnd           string `json:"period_end"`
+	PeriodDays          int    `json:"period_days"`
+	PrevStart           string `json:"prev_start"`
+	PrevEnd             string `json:"prev_end"`
+	DeviceScopeLabel    string `json:"device_scope_label"`
+	Scope               string `json:"scope"`
+	MultiplierRuleCount int    `json:"multiplier_rule_count"`
+	GeneratedAt         int64  `json:"generated_at"`
+}
+
+// StatementKPI aggregates financial-style volume, multiplier impact, period-over-period deltas, and peak metrics.
+type StatementKPI struct {
+	TotalBytes            int64        `json:"total_bytes"`
+	PrevTotalBytes        int64        `json:"prev_total_bytes"`
+	TotalDeltaPct         float64      `json:"total_delta_pct"`
+	HasPrevData           bool         `json:"has_prev_data"`
+	ProxyBytes            int64        `json:"proxy_bytes"`
+	PrevProxyBytes        int64        `json:"prev_proxy_bytes"`
+	ProxyDeltaPct         float64      `json:"proxy_delta_pct"`
+	DirectBytes           int64        `json:"direct_bytes"`
+	PrevDirectBytes       int64        `json:"prev_direct_bytes"`
+	DirectDeltaPct        float64      `json:"direct_delta_pct"`
+	RejectBytes           int64        `json:"reject_bytes"`
+	BilledBytes           int64        `json:"billed_bytes"`
+	PrevBilledBytes       int64        `json:"prev_billed_bytes"`
+	BilledDeltaPct        float64      `json:"billed_delta_pct"`
+	MultiplierImpactBytes int64        `json:"multiplier_impact_bytes"`
+	EffectiveMultiplier   float64      `json:"effective_multiplier"`
+	DirectSavingsPct      float64      `json:"direct_savings_pct"`
+	UpBytes               int64        `json:"up_bytes"`
+	DownBytes             int64        `json:"down_bytes"`
+	TotalConns            int64        `json:"total_conns"`
+	DailyAvgBytes         int64        `json:"daily_avg_bytes"`
+	DailyAvgBilled        int64        `json:"daily_avg_billed"`
+	ActiveDays            int          `json:"active_days"`
+	PeakDayDate           string       `json:"peak_day_date"`
+	PeakDayBytes          int64        `json:"peak_day_bytes"`
+	PeakDaySharePct       float64      `json:"peak_day_share_pct"`
+	Quota                 QuotaSummary `json:"quota"`
+}
+
+// StatementDailyRow stores one calendar day row in the periodic traffic statement.
+type StatementDailyRow struct {
+	Date           string `json:"date"`
+	TotalBytes     int64  `json:"total_bytes"`
+	ProxyBytes     int64  `json:"proxy_bytes"`
+	DirectBytes    int64  `json:"direct_bytes"`
+	BilledBytes    int64  `json:"billed_bytes"`
+	CumBilledBytes int64  `json:"cum_billed_bytes"`
+	UpBytes        int64  `json:"up_bytes"`
+	DownBytes      int64  `json:"down_bytes"`
+	ConnCount      int64  `json:"conn_count"`
+}
+
+// StatementVarianceItem attributes period-over-period growth, reduction, or newly appearing consumers.
+type StatementVarianceItem struct {
+	Name         string  `json:"name"`
+	Kind         string  `json:"kind"` // app | domain
+	ServiceTag   string  `json:"service_tag,omitempty"`
+	CurrentBytes int64   `json:"current_bytes"`
+	PrevBytes    int64   `json:"prev_bytes"`
+	DeltaBytes   int64   `json:"delta_bytes"`
+	DeltaPct     float64 `json:"delta_pct"`
+	IsNew        bool    `json:"is_new"`
+}
+
+// StatementVariance holds top positive/negative movers and new traffic entrants for apps and domains.
+type StatementVariance struct {
+	AppIncreases    []StatementVarianceItem `json:"app_increases"`
+	AppDecreases    []StatementVarianceItem `json:"app_decreases"`
+	NewApps         []StatementVarianceItem `json:"new_apps"`
+	DomainIncreases []StatementVarianceItem `json:"domain_increases"`
+	DomainDecreases []StatementVarianceItem `json:"domain_decreases"`
+	NewDomains      []StatementVarianceItem `json:"new_domains"`
+}
+
+// StatementBillingRow represents one node/route line item in the billing reconciliation ledger.
+type StatementBillingRow struct {
+	EgressNode     string  `json:"egress_node"`
+	ProxyGroup     string  `json:"proxy_group"`
+	RouteType      string  `json:"route_type"`
+	RawBytes       int64   `json:"raw_bytes"`
+	Multiplier     float64 `json:"multiplier"`
+	BilledBytes    int64   `json:"billed_bytes"`
+	RawSharePct    float64 `json:"raw_share_pct"`
+	BilledSharePct float64 `json:"billed_share_pct"`
+	UpBytes        int64   `json:"up_bytes"`
+	DownBytes      int64   `json:"down_bytes"`
+	ConnCount      int64   `json:"conn_count"`
+}
+
+// StatementGroupRow summarizes consumption and billed weight by Mihomo proxy_group.
+type StatementGroupRow struct {
+	ProxyGroup  string  `json:"proxy_group"`
+	RawBytes    int64   `json:"raw_bytes"`
+	BilledBytes int64   `json:"billed_bytes"`
+	SharePct    float64 `json:"share_pct"`
+	NodeCount   int     `json:"node_count"`
+}
+
+// StatementConsumerRow represents one app or domain expense line item with prior-period comparison.
+type StatementConsumerRow struct {
+	Name        string  `json:"name"`
+	ServiceTag  string  `json:"service_tag,omitempty"`
+	TotalBytes  int64   `json:"total_bytes"`
+	PrevBytes   int64   `json:"prev_bytes"`
+	DeltaPct    float64 `json:"delta_pct"`
+	ProxyBytes  int64   `json:"proxy_bytes"`
+	DirectBytes int64   `json:"direct_bytes"`
+	BilledBytes int64   `json:"billed_bytes"`
+	SharePct    float64 `json:"share_pct"`
+	ConnCount   int64   `json:"conn_count"`
+}
+
+// StatementDeviceRow breaks down total and billed expenditure across registered devices.
+type StatementDeviceRow struct {
+	DeviceID    string  `json:"device_id"`
+	DeviceName  string  `json:"device_name"`
+	OS          string  `json:"os"`
+	TotalBytes  int64   `json:"total_bytes"`
+	PrevBytes   int64   `json:"prev_bytes"`
+	DeltaPct    float64 `json:"delta_pct"`
+	ProxyBytes  int64   `json:"proxy_bytes"`
+	DirectBytes int64   `json:"direct_bytes"`
+	BilledBytes int64   `json:"billed_bytes"`
+	SharePct    float64 `json:"share_pct"`
+}
+
+// StatementTimeProfile summarizes 24-hour and 7-weekday activity patterns within the statement period.
+type StatementTimeProfile struct {
+	HasHourlyProfile   bool    `json:"has_hourly_profile"`
+	HourlyBytes        []int64 `json:"hourly_bytes"`
+	WeekdayBytes       []int64 `json:"weekday_bytes"`
+	PeakHourStart      int     `json:"peak_hour_start"`
+	PeakHourEnd        int     `json:"peak_hour_end"`
+	PeakWindowSharePct float64 `json:"peak_window_share_pct"`
+	WeekdayAvgBytes    int64   `json:"weekday_avg_bytes"`
+	WeekendAvgBytes    int64   `json:"weekend_avg_bytes"`
+}
+
+// StatementResponse provides a comprehensive periodic traffic financial statement.
+type StatementResponse struct {
+	Meta          StatementMeta          `json:"meta"`
+	KPI           StatementKPI           `json:"kpi"`
+	DailyLedger   []StatementDailyRow    `json:"daily_ledger"`
+	Variance      StatementVariance      `json:"variance"`
+	BillingLedger []StatementBillingRow  `json:"billing_ledger"`
+	ProxyGroups   []StatementGroupRow    `json:"proxy_groups"`
+	AppLedger     []StatementConsumerRow `json:"app_ledger"`
+	DomainLedger  []StatementConsumerRow `json:"domain_ledger"`
+	DeviceLedger  []StatementDeviceRow   `json:"device_ledger"`
+	TimeProfile   StatementTimeProfile   `json:"time_profile"`
+}
+
+// AlertItem describes an in-app anomaly, quota, offline device, or configuration diagnostic alert.
+type AlertItem struct {
+	ID             string  `json:"id"`
+	Kind           string  `json:"kind"`     // burst_spike | quota_warning | device_offline | diagnostic
+	Severity       string  `json:"severity"` // critical | warning | info
+	Title          string  `json:"title"`
+	Message        string  `json:"message"`
+	Timestamp      int64   `json:"timestamp"`
+	DeviceID       string  `json:"device_id,omitempty"`
+	DeviceName     string  `json:"device_name,omitempty"`
+	ProcessDisplay string  `json:"process_display,omitempty"`
+	RootDomain     string  `json:"root_domain,omitempty"`
+	ServiceTag     string  `json:"service_tag,omitempty"`
+	BucketTS       int64   `json:"bucket_ts,omitempty"`
+	Bytes          int64   `json:"bytes,omitempty"`
+	ThresholdBytes int64   `json:"threshold_bytes,omitempty"`
+	BaselineRatio  float64 `json:"baseline_ratio,omitempty"`
+	UsedPercent    float64 `json:"used_percent,omitempty"`
+	ProjectedGB    float64 `json:"projected_gb,omitempty"`
+	QuotaGB        float64 `json:"quota_gb,omitempty"`
+	DaysRemaining  int     `json:"days_remaining,omitempty"`
+	OfflineSec     int64   `json:"offline_sec,omitempty"`
+	Code           string  `json:"code,omitempty"`
+}
+
+// AlertsResponse returns active in-app alerts grouped by severity counts.
+type AlertsResponse struct {
+	Items            []AlertItem `json:"items"`
+	CriticalCount    int         `json:"critical_count"`
+	WarningCount     int         `json:"warning_count"`
+	InfoCount        int         `json:"info_count"`
+	BurstThresholdMB int64       `json:"burst_threshold_mb"`
+	GeneratedAt      int64       `json:"generated_at"`
+}

@@ -49,6 +49,9 @@
   letter-spacing: -0.05em;
   white-space: nowrap;
 }
+[data-theme="swiss-poster"] .cl-kpi-5 .cl-kpi-value {
+  font-size: clamp(1.45rem, 2.15cqw, 2.1rem);
+}
 [data-theme="swiss-poster"] h2 {
   font-size: 13px;
   font-weight: 800;

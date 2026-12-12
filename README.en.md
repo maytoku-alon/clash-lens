@@ -8,14 +8,17 @@ A multi-device traffic telemetry, domain attribution, and billing quota analytic
 
 ## 1. Key Features
 
-- **Overview Dashboard & 365-Day Activity Heatmap**: Tracks today's traffic vs. previous day, Proxy/Direct split, monthly usage & quota burn rate, real-time throughput sparkline, and top bandwidth consumers. Click any heatmap cell or brush-select bar chart intervals to inspect exact process/domain spikes across 5 dimensions (`App`, `Domain`, `Device`, `Node`, `Down/Up`).
+- **Overview Dashboard & 365-Day Activity Heatmap**: Tracks today's traffic vs. previous day, Proxy/Direct split, monthly usage & quota burn rate, real-time throughput sparkline, and top bandwidth consumers. Click any heatmap cell or brush-select bar chart intervals to inspect exact process/domain spikes across 5 dimensions (`App`, `Domain`, `Device`, `Node`, `Down/Up`). The top bar includes a unified **DateRangePicker** combining rolling presets (`1h`–`1y`), calendar periods (`Yesterday`, `This Week`, `This Month`, `Last Month`), and a built-in calendar with optional `HH:mm` precision.
+- **Periodic Traffic Financial Statement (Reconciliation & Share Export)**: Audits period total expenditure, node multiplier surcharges/discounts, effective billing ratio, direct-split savings, daily average, and peak day. Features **Period-over-Period Variance Attribution** (top growth drivers, reductions, and new entrants), **Daily Flow & Cumulative Billing curves**, **24h / Weekday usage rhythm profile**, **4-tab Reconciliation Ledgers** (`Nodes & Proxy Groups`, `Apps`, `Domains`, `Devices`), and one-click export to **theme-aware PNG share poster**, **UTF-8 CSV**, and **Markdown**.
+- **In-App Anomaly & Diagnostic Alerts Center**: Top-bar alert bell automatically checks 24h **hourly traffic bursts** (evaluated against your threshold and 7-day baseline), **monthly quota thresholds (80% / 95% / projected overrun)**, **recently offline agents (`>= 15m`)**, and **`TUN enabled without Sniffer`** diagnostics — with category tabs, persisted read state, and one-click drill-down.
+- **Global Command Palette (`Ctrl+K` / `⌘K`)**: Fuzzy-search and jump instantly to any view, top app/domain explorer, device scope, quick time range, 7 themes or Theme Gallery, layout preset, privacy masking, language, or kiosk fullscreen.
 - **Apps × Domains Cross-Attribution & Sankey Diagram**: Pinpoint which root domains, subdomains, egress nodes, and TUN routes any process actually talks to. Filter by `MATCH` fallback traffic, click Sankey nodes to cross-filter tables, and copy ready-to-paste Clash `YAML` or `Clash Verge JS` split rules (`IP-CIDR`, `IP-CIDR6`, `DOMAIN`).
 - **Node Multiplier Billing & Proxy Rule Audit**: Configure node billing multipliers (e.g., `*IPLC* 1.5x`, `*GIA* 2.0x`, `*Download* 0.5x`) and billing reset day to compare **actual vs. billed consumption** and end-of-cycle projections. Highlights high-volume proxied flows and `MATCH` fallback rules.
 - **Anti-Jitter Real-Time Monitor**: Streams 2-second WebSocket speed curves and active connections featuring **hover-to-lock ordering, 8s TTL sticky rows, EMA speed damping, concurrent host aggregation**, fixed-height scrollable containers, instant search, and independent table freeze controls.
-- **Themes, Responsive Layouts & Bilingual UI (`zh` / `en`)**: Includes three curated themes — **Classic Emerald**, **Obsidian Plum**, and **Aurora Mesh** — across dark/light modes and **Classic / Bento** layouts. Switch seamlessly between **简体中文** and **English** from the top bar without unmounting charts or re-fetching analytics endpoints.
-- **Lossless Tiered Cold/Warm/Hot Storage Archival**: Automatically or manually rolls up high-volume minute details (`minute_retention_days`, default `7d`) and hourly flows (`hourly_retention_days`, default `30d`) into a compact 6-dimension daily summary table (`traffic_daily_flows`), folding long-tail hosts below 100 KB into `*` while keeping 365-day heatmaps and app/domain/node analytics seamlessly queryable.
+- **7 Built-in Themes, Theme Gallery & Bilingual UI (`zh` / `en`)**: Includes **Classic Emerald**, **Obsidian Plum**, **Aurora Mesh**, **Graphite Monolith**, **Sentinel HUD**, **Swiss Poster**, and **Liquid Pearl** (floating glass Dock), each supporting dark/light modes and **Classic / Bento** layouts. Open the **Theme Gallery** for side-by-side live miniature previews and top-bar quick-pinning, and switch **简体中文 / English** seamlessly without unmounting charts.
+- **3-Tier Lossless Storage & Maintenance**: Rolls up hot minute details (`7d` default) and warm hourly flows (`30d` default) into a compact 6-dimension cold daily summary table (`traffic_daily_flows`), keeping 365-day heatmaps and analytics queryable. The balanced two-column settings panel cleanly separates regular settings from **Lossless Compaction**, **Force Historical Cleanup** (with exact cutoff date confirmation), and **Full Telemetry Reset** (`RESET` confirmation while keeping devices/tokens/settings).
 - **Community-Editable Bilingual Service Catalog**: Built-in process aliases and well-known service domain tags live in [`pkg/catalog/services.json`](pkg/catalog/services.json) using `{ "zh": "...", "en": "..." }` entries. Anyone can add missing domains or clients via a single-file Pull Request, and historical query results pick up new built-in tags automatically (while user-defined custom aliases always take precedence).
-- **Privacy Masking & Health Diagnostics**: One-click global **Privacy Mask Mode** obscures hostnames, IPs, Sankey nodes, and rule payloads in charts/tables for safe screenshots/demos (copying real rules still works). Automatically warns on setups like `TUN enabled without Sniffer` and supports `.json.gz` idempotent cross-machine backup migration.
+- **Privacy Masking & Cross-Machine Backup**: One-click global **Privacy Mask Mode** obscures hostnames, IPs, Sankey nodes, posters, and rule payloads in the browser (copying real rules still works), alongside `.json.gz` idempotent backup export/merge.
 
 ---
 
@@ -24,19 +27,28 @@ A multi-device traffic telemetry, domain attribution, and billing quota analytic
 ### 1. Overview Dashboard (Aurora Mesh · Bento Grid)
 ![Overview Dashboard (Aurora Mesh Bento)](docs/screenshots/overview-aurora-bento.png)
 
-### 2. Apps × Domains Cross-Explorer & Flow Sankey
+### 2. Periodic Traffic Financial Statement (Variance Attribution & Usage Rhythm)
+![Periodic Traffic Financial Statement](docs/screenshots/statement-report.png)
+
+### 3. Theme Gallery (7 Custom Themes · Live Dark / Light Previews)
+![Theme Gallery](docs/screenshots/theme-gallery.png)
+
+### 4. Distinct Theme Directions: Sentinel HUD & Liquid Pearl (with Privacy Masking)
+
+| Sentinel HUD · Tactical Dark | Liquid Pearl · Glass Dock & Privacy Mask |
+| :---: | :---: |
+| ![Sentinel HUD](docs/screenshots/overview-sentinel-hud.png) | ![Liquid Pearl & Privacy Mode](docs/screenshots/overview-liquid-pearl.png) |
+
+### 5. Apps × Domains Cross-Explorer & Flow Sankey
 ![Apps × Domains Explorer](docs/screenshots/apps-explorer.png)
 
-### 3. Node Multiplier Billing & Proxy Rule Audit
+### 6. Node Multiplier Billing & Proxy Rule Audit
 ![Nodes & Quota](docs/screenshots/nodes-quota.png)
 
-### 4. Multi-Device Live Monitor (Hover Lock & Damped Sort)
+### 7. Multi-Device Live Monitor (Hover Lock & Damped Sort)
 ![Live Monitor](docs/screenshots/live-monitor.png)
 
-### 5. Obsidian Plum Theme & Privacy Masking Mode
-![Obsidian Plum & Privacy Mode](docs/screenshots/overview-obsidian-privacy.png)
-
-### 6. Multi-Device Onboarding & Storage / Diagnostics
+### 8. Settings, 3-Tier Storage Maintenance & Backup
 ![Devices & Settings](docs/screenshots/devices-settings.png)
 
 ---

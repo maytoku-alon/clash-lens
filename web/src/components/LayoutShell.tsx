@@ -14,6 +14,8 @@ import {
   Network,
   PanelLeftClose,
   PanelLeftOpen,
+  ReceiptText,
+  Search,
   Server,
   Settings,
   Smartphone,
@@ -21,12 +23,13 @@ import {
 } from 'lucide-react'
 import { useI18n } from '../i18n/I18nProvider'
 import { useTheme } from '../theme/ThemeProvider'
-import type { CustomTimeRange, DeviceInfo, LiveHubSnapshot, RangePreset, TrafficScope } from '../types/api'
+import type { AlertsResponse, CustomTimeRange, DeviceInfo, LiveHubSnapshot, RangePreset, TrafficScope } from '../types/api'
 import { formatSpeed } from '../utils/format'
+import { AlertsPopover } from './AlertsPopover'
 import { AppearancePopover } from './AppearancePopover'
 import { DateRangePicker } from './DateRangePicker'
 
-export type NavTab = 'overview' | 'apps' | 'nodes' | 'live' | 'devices'
+export type NavTab = 'overview' | 'apps' | 'nodes' | 'statement' | 'live' | 'devices'
 
 interface LayoutShellProps {
   activeTab: NavTab
@@ -41,6 +44,13 @@ interface LayoutShellProps {
   customRange: CustomTimeRange | null
   onCustomRangeChange: (r: CustomTimeRange | null) => void
   live: LiveHubSnapshot | null
+  alerts: AlertsResponse | null
+  onRefreshAlerts: () => void
+  onInspectAlertApp: (processDisplay: string, dayDate?: string) => void
+  onInspectAlertDay: (dayDate: string) => void
+  onOpenDevicesSettings: (subTab: 'devices' | 'settings') => void
+  onOpenCommandPalette: () => void
+  onOpenThemeGallery: () => void
   kiosk: boolean
   onToggleKiosk: () => void
   localMode?: boolean
@@ -52,6 +62,7 @@ const NAV_ITEMS: { key: NavTab; icon: typeof LayoutDashboard }[] = [
   { key: 'overview', icon: LayoutDashboard },
   { key: 'apps', icon: AppWindow },
   { key: 'nodes', icon: Network },
+  { key: 'statement', icon: ReceiptText },
   { key: 'live', icon: Activity },
   { key: 'devices', icon: Settings },
 ]
@@ -95,6 +106,13 @@ export function LayoutShell({
   customRange,
   onCustomRangeChange,
   live,
+  alerts,
+  onRefreshAlerts,
+  onInspectAlertApp,
+  onInspectAlertDay,
+  onOpenDevicesSettings,
+  onOpenCommandPalette,
+  onOpenThemeGallery,
   kiosk,
   onToggleKiosk,
   localMode = false,
@@ -134,7 +152,7 @@ export function LayoutShell({
   }
 
   return (
-    <div className="cl-shell flex min-h-screen text-[var(--cl-text-primary)]">
+    <div className="cl-shell flex min-h-screen w-full max-w-full overflow-x-clip text-[var(--cl-text-primary)]">
       {/* Left Navigation Rail */}
       {!kiosk && (
         <aside
@@ -238,7 +256,7 @@ export function LayoutShell({
       )}
 
       {/* Main Content */}
-      <div className="cl-content flex min-w-0 flex-1 flex-col">
+      <div className="cl-content flex min-w-0 max-w-full flex-1 flex-col">
         {/* Sticky Top Bar */}
         <header className="cl-surface cl-topbar sticky top-0 z-20 border-b px-4 py-2 backdrop-blur-md sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -380,6 +398,26 @@ export function LayoutShell({
 
               <button
                 type="button"
+                data-testid="command-palette-trigger"
+                onClick={onOpenCommandPalette}
+                className="cl-icon-btn"
+                title={m.topbar.commandTriggerTitle}
+                aria-label={m.topbar.commandTriggerLabel}
+              >
+                <Search className="h-3.5 w-3.5" strokeWidth={1.6} />
+              </button>
+
+              <AlertsPopover
+                alerts={alerts}
+                onRefresh={onRefreshAlerts}
+                onInspectApp={onInspectAlertApp}
+                onInspectDay={onInspectAlertDay}
+                onOpenNodes={() => onTabChange('nodes')}
+                onOpenDevices={onOpenDevicesSettings}
+              />
+
+              <button
+                type="button"
                 data-testid="lang-toggle"
                 onClick={toggleLang}
                 className="cl-btn-secondary !h-7 !px-2 !text-[11px]"
@@ -389,7 +427,7 @@ export function LayoutShell({
                 <span className="font-mono font-semibold">{m.topbar.langShort}</span>
               </button>
 
-              <AppearancePopover />
+              <AppearancePopover onOpenGallery={onOpenThemeGallery} />
 
               <button
                 type="button"

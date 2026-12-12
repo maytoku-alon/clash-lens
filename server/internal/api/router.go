@@ -96,6 +96,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/analytics/domains", s.requireAdmin(http.HandlerFunc(s.handleListDomains)))
 	mux.Handle("GET /api/v1/analytics/domains/{domain}/detail", s.requireAdmin(http.HandlerFunc(s.handleDomainDetail)))
 	mux.Handle("GET /api/v1/analytics/nodes", s.requireAdmin(http.HandlerFunc(s.handleNodesAnalytics)))
+	mux.Handle("GET /api/v1/analytics/statement", s.requireAdmin(http.HandlerFunc(s.handleStatement)))
+	mux.Handle("GET /api/v1/alerts", s.requireAdmin(http.HandlerFunc(s.handleAlerts)))
 
 	mux.Handle("GET /api/v1/live/snapshot", s.requireAdmin(http.HandlerFunc(s.handleLiveSnapshot)))
 	mux.Handle("GET /api/v1/ws/live", s.requireAdmin(http.HandlerFunc(s.handleLiveWS)))
@@ -582,6 +584,25 @@ func (s *Server) handleDomainDetail(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleNodesAnalytics(w http.ResponseWriter, r *http.Request) {
 	res, err := s.store.GetNodesAnalytics(r.Context(), s.parseFilter(r))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleStatement(w http.ResponseWriter, r *http.Request) {
+	res, err := s.store.GetStatement(r.Context(), s.parseFilter(r))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
+	tzOffset := queryInt(r, "tz_offset", s.cfg.TZOffsetMinutes)
+	res, err := s.store.GetAlerts(r.Context(), tzOffset, s.cfg.OnlineThresholdSec)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

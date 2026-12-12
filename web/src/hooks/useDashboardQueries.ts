@@ -11,6 +11,7 @@ import type {
   HeatmapResponse,
   NodesAnalyticsResponse,
   OverviewResponse,
+  StatementResponse,
   TimeseriesResponse,
 } from '../types/api'
 
@@ -86,6 +87,37 @@ export function useNodesData(query: QueryParams) {
     setLoading(true)
     nodeApi
       .nodes(query, { force })
+      .then((res) => {
+        if (alive) setData(res)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query.deviceId, query.scope, query.from, query.to, refreshSeq])
+
+  return { data, loading, refresh }
+}
+
+export function useStatementData(query: QueryParams) {
+  const [data, setData] = useState<StatementResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [refreshSeq, setRefreshSeq] = useState(0)
+
+  const refresh = useCallback(() => {
+    setRefreshSeq((n) => n + 1)
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    const force = refreshSeq > 0
+    setLoading(true)
+    trafficApi
+      .statement(query, { force })
       .then((res) => {
         if (alive) setData(res)
       })

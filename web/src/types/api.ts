@@ -561,3 +561,186 @@ export interface LiveHubSnapshot {
   devices: LiveDeviceSnapshot[]
   top_active: LiveConnectionItem[]
 }
+
+export interface StatementMeta {
+  statement_no: string
+  period_start: string
+  period_end: string
+  period_days: number
+  prev_start: string
+  prev_end: string
+  device_scope_label: string
+  scope: string
+  multiplier_rule_count: number
+  generated_at: number
+}
+
+export interface StatementKPI {
+  total_bytes: number
+  prev_total_bytes: number
+  total_delta_pct: number
+  has_prev_data: boolean
+  proxy_bytes: number
+  prev_proxy_bytes: number
+  proxy_delta_pct: number
+  direct_bytes: number
+  prev_direct_bytes: number
+  direct_delta_pct: number
+  reject_bytes: number
+  billed_bytes: number
+  prev_billed_bytes: number
+  billed_delta_pct: number
+  multiplier_impact_bytes: number
+  effective_multiplier: number
+  direct_savings_pct: number
+  up_bytes: number
+  down_bytes: number
+  total_conns: number
+  daily_avg_bytes: number
+  daily_avg_billed: number
+  active_days: number
+  peak_day_date: string
+  peak_day_bytes: number
+  peak_day_share_pct: number
+  quota: QuotaSummary
+}
+
+export interface StatementDailyRow {
+  date: string
+  total_bytes: number
+  proxy_bytes: number
+  direct_bytes: number
+  billed_bytes: number
+  cum_billed_bytes: number
+  up_bytes: number
+  down_bytes: number
+  conn_count: number
+}
+
+export interface StatementVarianceItem {
+  name: string
+  kind: 'app' | 'domain'
+  service_tag?: string
+  current_bytes: number
+  prev_bytes: number
+  delta_bytes: number
+  delta_pct: number
+  is_new: boolean
+}
+
+export interface StatementVariance {
+  app_increases: StatementVarianceItem[]
+  app_decreases: StatementVarianceItem[]
+  new_apps: StatementVarianceItem[]
+  domain_increases: StatementVarianceItem[]
+  domain_decreases: StatementVarianceItem[]
+  new_domains: StatementVarianceItem[]
+}
+
+export interface StatementBillingRow {
+  egress_node: string
+  proxy_group: string
+  route_type: RouteType
+  raw_bytes: number
+  multiplier: number
+  billed_bytes: number
+  raw_share_pct: number
+  billed_share_pct: number
+  up_bytes: number
+  down_bytes: number
+  conn_count: number
+}
+
+export interface StatementGroupRow {
+  proxy_group: string
+  raw_bytes: number
+  billed_bytes: number
+  share_pct: number
+  node_count: number
+}
+
+export interface StatementConsumerRow {
+  name: string
+  service_tag?: string
+  total_bytes: number
+  prev_bytes: number
+  delta_pct: number
+  proxy_bytes: number
+  direct_bytes: number
+  billed_bytes: number
+  share_pct: number
+  conn_count: number
+}
+
+export interface StatementDeviceRow {
+  device_id: string
+  device_name: string
+  os: string
+  total_bytes: number
+  prev_bytes: number
+  delta_pct: number
+  proxy_bytes: number
+  direct_bytes: number
+  billed_bytes: number
+  share_pct: number
+}
+
+export interface StatementTimeProfile {
+  has_hourly_profile: boolean
+  hourly_bytes: number[]
+  weekday_bytes: number[]
+  peak_hour_start: number
+  peak_hour_end: number
+  peak_window_share_pct: number
+  weekday_avg_bytes: number
+  weekend_avg_bytes: number
+}
+
+export interface StatementResponse {
+  meta: StatementMeta
+  kpi: StatementKPI
+  daily_ledger: StatementDailyRow[]
+  variance: StatementVariance
+  billing_ledger: StatementBillingRow[]
+  proxy_groups: StatementGroupRow[]
+  app_ledger: StatementConsumerRow[]
+  domain_ledger: StatementConsumerRow[]
+  device_ledger: StatementDeviceRow[]
+  time_profile: StatementTimeProfile
+}
+
+export type AlertKind = 'burst_spike' | 'quota_warning' | 'device_offline' | 'diagnostic'
+export type AlertSeverity = 'critical' | 'warning' | 'info'
+
+export interface AlertItem {
+  id: string
+  kind: AlertKind
+  severity: AlertSeverity
+  title: string
+  message: string
+  timestamp: number
+  device_id?: string
+  device_name?: string
+  process_display?: string
+  root_domain?: string
+  service_tag?: string
+  bucket_ts?: number
+  bytes?: number
+  threshold_bytes?: number
+  baseline_ratio?: number
+  used_percent?: number
+  projected_gb?: number
+  quota_gb?: number
+  days_remaining?: number
+  offline_sec?: number
+  code?: string
+}
+
+export interface AlertsResponse {
+  items: AlertItem[]
+  critical_count: number
+  warning_count: number
+  info_count: number
+  burst_threshold_mb: number
+  generated_at: number
+}

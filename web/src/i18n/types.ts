@@ -61,6 +61,7 @@ export interface TranslationMessages {
     overview: string
     apps: string
     nodes: string
+    statement: string
     live: string
     devices: string
     localMode: string
@@ -100,6 +101,9 @@ export interface TranslationMessages {
     enterKiosk: string
     toggleLangTitle: string
     langShort: string
+    commandTriggerLabel: string
+    commandTriggerTitle: string
+    alertsTitle: string
   }
   appearance: {
     buttonTitle: string
@@ -430,5 +434,153 @@ export interface TranslationMessages {
     confirmResetBtn: string
     resetSuccess: (deleted: number, before: string, after: string) => string
     resetFailed: string
+  }
+  statement: {
+    title: string
+    subtitle: string
+    statementNoPrefix: string
+    periodSpanDays: (start: string, end: string, days: number) => string
+    prevWindowCompare: (prevStart: string, prevEnd: string) => string
+    quickThisWeek: string
+    quickThisMonth: string
+    quickLastMonth: string
+    quick30d: string
+    quick90d: string
+    exportPosterBtn: string
+    exportCsvBtn: string
+    copyMarkdownBtn: string
+    markdownCopied: string
+    posterModalTitle: string
+    posterModalSubtitle: string
+    downloadPngBtn: string
+    copyImageBtn: string
+    imageCopied: string
+    imageCopyFallback: string
+    kpiTotal: string
+    kpiVsPrev: (pct: number) => string
+    kpiNoPrevBaseline: string
+    kpiDownUpSplit: (down: string, up: string) => string
+    kpiBilled: string
+    kpiEffectiveMult: (mult: number) => string
+    kpiMultPremium: (val: string) => string
+    kpiMultDiscount: (val: string) => string
+    kpiDirectSavings: string
+    kpiDirectBytes: (val: string) => string
+    kpiDailyAvgPeak: string
+    kpiPeakDay: (date: string, val: string, pct: number) => string
+    kpiBudgetStatus: string
+    kpiQuotaUsed: (pct: number, quotaGb: number) => string
+    kpiQuotaProjected: (gb: number, days: number) => string
+    kpiActiveDaysConns: (active: number, total: number, conns: number) => string
+    ledgerFlowTitle: string
+    tabDailyFlow: string
+    tabCumulativeBilled: string
+    seriesProxy: string
+    seriesDirect: string
+    seriesBilled: string
+    seriesCumBilled: string
+    seriesLinearPace: string
+    rhythmTitle: string
+    rhythmHourlyHint: string
+    rhythmColdHourlyNotice: string
+    rhythmPeakWindow: (start: number, end: number, pct: number) => string
+    rhythmWeekdayVsWeekend: (wd: string, we: string) => string
+    weekdaysShort: string[]
+    varianceTitle: string
+    varianceSubtitle: string
+    varianceTabApps: string
+    varianceTabDomains: string
+    varianceIncreasesTitle: string
+    varianceDecreasesTitle: string
+    varianceNewTitle: string
+    varianceEmpty: string
+    varianceNewBadge: string
+    ledgerTitle: string
+    ledgerTabBilling: string
+    ledgerTabApps: string
+    ledgerTabDomains: string
+    ledgerTabDevices: string
+    proxyGroupsHeading: string
+    proxyGroupNodesCount: (n: number) => string
+    colDate: string
+    colNode: string
+    colProxyGroup: string
+    colRoute: string
+    colMultiplier: string
+    colRawBytes: string
+    colBilledBytes: string
+    colRawShare: string
+    colBilledShare: string
+    colName: string
+    colTotalBytes: string
+    colPrevDelta: string
+    colProxyBytes: string
+    colDirectBytes: string
+    colSharePct: string
+    colConns: string
+    colDevice: string
+    totalRowLabel: string
+    emptyLedger: string
+    posterPrivacyBadge: string
+    posterHeading: string
+    posterSubheading: string
+    posterTopApps: string
+    posterTopDomains: string
+    posterDirectSaved: string
+    posterPeakDayLabel: string
+    posterPeakWindowLabel: string
+    posterFooterHint: string
+  }
+  alerts: {
+    title: string
+    subtitle: (thresholdMb: number) => string
+    filterAll: string
+    filterBurst: string
+    filterQuota: string
+    filterDevice: string
+    markAllRead: string
+    refreshBtn: string
+    thresholdSettingsBtn: string
+    emptyTitle: string
+    emptyDesc: string
+    sevCritical: string
+    sevWarning: string
+    sevInfo: string
+    burstTitle: (proc: string) => string
+    burstDesc: (dev: string, vol: string, thresholdMb: number, domain: string, ratio: number) => string
+    quotaCritTitle: string
+    quotaWarnTitle: string
+    quotaProjTitle: string
+    quotaDesc: (pct: number, projGb: number, quotaGb: number, days: number) => string
+    offlineTitle: (dev: string) => string
+    offlineDesc: (mins: number) => string
+    diagTitle: string
+    diagDesc: (dev: string) => string
+    actInspectApp: string
+    actInspectDay: string
+    actOpenNodes: string
+    actOpenDevices: string
+  }
+  commandPalette: {
+    placeholder: string
+    emptyHint: string
+    escHint: string
+    enterHint: string
+    navHint: string
+    groupNav: string
+    groupApps: string
+    groupDomains: string
+    groupDevices: string
+    groupRanges: string
+    groupActions: string
+    actThemeGallery: string
+    actSwitchTheme: (name: string) => string
+    actToggleColorMode: (toDark: boolean) => string
+    actToggleLayout: (toBento: boolean) => string
+    actTogglePrivacy: (active: boolean) => string
+    actToggleLang: string
+    actToggleKiosk: string
+    actOpenAlerts: string
+    badgeActive: string
   }
 }

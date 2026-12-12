@@ -587,6 +587,12 @@ a:focus-visible {
   }
 }
 
+@container main (min-width: 1160px) {
+  .cl-kpi-grid.cl-kpi-5 {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
 .cl-thin-scroll {
   scrollbar-width: thin;
   scrollbar-color: var(--cl-border-subtle) transparent;

@@ -914,3 +914,263 @@ func TestResetStoragePreservesDevicesAndSettings(t *testing.T) {
 		t.Fatalf("expected settings preserved after ResetStorage, got err=%v cfg=%+v", err, cfg)
 	}
 }
+
+func TestStatementAndVarianceAnalytics(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	devA, _, err := st.CreateDevice(ctx, protocol.CreateDeviceRequest{Name: "Desktop", OS: "windows"})
+	if err != nil {
+		t.Fatalf("CreateDevice A: %v", err)
+	}
+	devB, _, err := st.CreateDevice(ctx, protocol.CreateDeviceRequest{Name: "Router", OS: "linux"})
+	if err != nil {
+		t.Fatalf("CreateDevice B: %v", err)
+	}
+	if _, err := st.SaveSettings(ctx, protocol.SettingsPayload{
+		MonthlyQuotaGB:      100,
+		ResetDay:            1,
+		BurstThresholdMB:    200,
+		MinuteRetentionDays: 7,
+		HourlyRetentionDays: 30,
+		NodeMultipliers: []protocol.NodeMultiplierRule{
+			{Pattern: "HK-2x*", Multiplier: 2.0},
+		},
+		DomainAliases: []protocol.DomainAliasRule{
+			{Domain: "example-video.test", Label: "Streaming"},
+		},
+	}); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+
+	now := time.Now().Unix()
+	hourNow := now - (now % 3600)
+	// Choose a 3-day current window and 3-day previous window using hourly flows
+	curTo := hourNow
+	curFrom := curTo - 3*86400 + 3600
+	prevHour := curFrom - 4*3600
+
+	// Previous period flows on devA: Chrome 2 MiB PROXY, OldDownloader 6 MiB DIRECT
+	if _, err := st.IngestBatch(ctx, devA.ID, protocol.IngestBatchRequest{
+		BatchID: "stmt-prev-a",
+		HourlyFlows: []protocol.FlowRecord{
+			{
+				BucketTS: prevHour, ProcessName: "chrome.exe", ProcessDisplay: "Chrome",
+				RootDomain: "github.com", Host: "github.com", EgressNode: "HK-2x-01",
+				ProxyGroup: "DevGroup", RouteType: protocol.RouteProxy, InboundMode: protocol.InboundTUN,
+				UpBytes: 500_000, DownBytes: 1_500_000, ConnCount: 10,
+			},
+			{
+				BucketTS: prevHour, ProcessName: "aria2c.exe", ProcessDisplay: "Aria2",
+				RootDomain: "cdn.test", Host: "dl.cdn.test", EgressNode: "DIRECT",
+				ProxyGroup: "DIRECT", RouteType: protocol.RouteDirect, InboundMode: protocol.InboundTUN,
+				UpBytes: 1_000_000, DownBytes: 5_000_000, ConnCount: 20,
+			},
+		},
+	}, 480); err != nil {
+		t.Fatalf("IngestBatch prev: %v", err)
+	}
+
+	// Current period flows: Chrome grows to 10 MiB PROXY (2x billed = 20 MiB), NewAI enters at 4 MiB on devB
+	curHour := curTo - 3600
+	if _, err := st.IngestBatch(ctx, devA.ID, protocol.IngestBatchRequest{
+		BatchID: "stmt-curr-a",
+		HourlyFlows: []protocol.FlowRecord{
+			{
+				BucketTS: curHour, ProcessName: "chrome.exe", ProcessDisplay: "Chrome",
+				RootDomain: "github.com", Host: "github.com", EgressNode: "HK-2x-01",
+				ProxyGroup: "DevGroup", RouteType: protocol.RouteProxy, InboundMode: protocol.InboundTUN,
+				UpBytes: 2_000_000, DownBytes: 8_000_000, ConnCount: 30,
+			},
+			{
+				BucketTS: curHour, ProcessName: "aria2c.exe", ProcessDisplay: "Aria2",
+				RootDomain: "cdn.test", Host: "dl.cdn.test", EgressNode: "DIRECT",
+				ProxyGroup: "DIRECT", RouteType: protocol.RouteDirect, InboundMode: protocol.InboundTUN,
+				UpBytes: 500_000, DownBytes: 1_500_000, ConnCount: 8,
+			},
+		},
+	}, 480); err != nil {
+		t.Fatalf("IngestBatch curr A: %v", err)
+	}
+	if _, err := st.IngestBatch(ctx, devB.ID, protocol.IngestBatchRequest{
+		BatchID: "stmt-curr-b",
+		HourlyFlows: []protocol.FlowRecord{
+			{
+				BucketTS: curHour, ProcessName: "cursor.exe", ProcessDisplay: "Cursor",
+				RootDomain: "example-video.test", Host: "api.example-video.test", EgressNode: "US-1x-01",
+				ProxyGroup: "AIGroup", RouteType: protocol.RouteProxy, InboundMode: protocol.InboundProxyPort,
+				UpBytes: 1_000_000, DownBytes: 3_000_000, ConnCount: 12,
+			},
+		},
+	}, 480); err != nil {
+		t.Fatalf("IngestBatch curr B: %v", err)
+	}
+
+	stmt, err := st.GetStatement(ctx, store.AnalyticsFilter{
+		DeviceID:    "all",
+		Scope:       "all",
+		From:        curFrom,
+		To:          curTo,
+		TZOffsetMin: 480,
+		Interval:    "hour",
+	})
+	if err != nil {
+		t.Fatalf("GetStatement: %v", err)
+	}
+
+	// Current totals: Chrome 10M (PROXY 2x -> 20M) + Aria2 2M (DIRECT) + Cursor 4M (PROXY 1x -> 4M) = 16M raw, 24M billed
+	if stmt.KPI.TotalBytes != 16_000_000 {
+		t.Fatalf("expected TotalBytes=16000000, got %d", stmt.KPI.TotalBytes)
+	}
+	if stmt.KPI.ProxyBytes != 14_000_000 || stmt.KPI.BilledBytes != 24_000_000 {
+		t.Fatalf("unexpected proxy/billed: proxy=%d billed=%d", stmt.KPI.ProxyBytes, stmt.KPI.BilledBytes)
+	}
+	if stmt.KPI.MultiplierImpactBytes != 10_000_000 {
+		t.Fatalf("expected MultiplierImpactBytes=10000000, got %d", stmt.KPI.MultiplierImpactBytes)
+	}
+	if !stmt.KPI.HasPrevData || stmt.KPI.PrevTotalBytes != 8_000_000 {
+		t.Fatalf("expected HasPrevData=true PrevTotalBytes=8000000, got %+v", stmt.KPI)
+	}
+	if len(stmt.DailyLedger) < 3 {
+		t.Fatalf("expected >= 3 continuous days in DailyLedger, got %d", len(stmt.DailyLedger))
+	}
+	if len(stmt.ProxyGroups) < 3 {
+		t.Fatalf("expected 3 proxy groups (DevGroup, AIGroup, DIRECT), got %+v", stmt.ProxyGroups)
+	}
+	if len(stmt.Variance.AppIncreases) < 2 || len(stmt.Variance.AppDecreases) != 1 || len(stmt.Variance.NewApps) != 1 {
+		t.Fatalf("unexpected App variance: %+v", stmt.Variance)
+	}
+	if stmt.Variance.NewApps[0].Name != "Cursor" || stmt.Variance.AppDecreases[0].Name != "Aria2" {
+		t.Fatalf("unexpected NewApps/Decreases order: %+v", stmt.Variance)
+	}
+	if !stmt.TimeProfile.HasHourlyProfile || len(stmt.TimeProfile.HourlyBytes) != 24 || len(stmt.TimeProfile.WeekdayBytes) != 7 {
+		t.Fatalf("expected valid hourly/weekday time profile, got %+v", stmt.TimeProfile)
+	}
+	if len(stmt.DeviceLedger) != 2 {
+		t.Fatalf("expected 2 devices in DeviceLedger, got %d", len(stmt.DeviceLedger))
+	}
+
+	// Zero previous period safety check
+	stmtEmptyPrev, err := st.GetStatement(ctx, store.AnalyticsFilter{
+		DeviceID:    "all",
+		Scope:       "all",
+		From:        prevHour - 3600,
+		To:          prevHour + 3600,
+		TZOffsetMin: 480,
+		Interval:    "hour",
+	})
+	if err != nil {
+		t.Fatalf("GetStatement zero-prev: %v", err)
+	}
+	if stmtEmptyPrev.KPI.HasPrevData || stmtEmptyPrev.KPI.TotalDeltaPct != 0 {
+		t.Fatalf("expected HasPrevData=false and TotalDeltaPct=0, got %+v", stmtEmptyPrev.KPI)
+	}
+}
+
+func TestAlertsDetection(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "alerts.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	devActive, _, err := st.CreateDevice(ctx, protocol.CreateDeviceRequest{Name: "Desktop-Offline", OS: "windows"})
+	if err != nil {
+		t.Fatalf("CreateDevice active: %v", err)
+	}
+	_, _, err = st.CreateDevice(ctx, protocol.CreateDeviceRequest{Name: "NeverSeen-Laptop", OS: "darwin"})
+	if err != nil {
+		t.Fatalf("CreateDevice never-seen: %v", err)
+	}
+
+	if _, err := st.SaveSettings(ctx, protocol.SettingsPayload{
+		MonthlyQuotaGB:      1, // 1 GB quota to trigger critical >= 95%
+		ResetDay:            1,
+		BurstThresholdMB:    100, // 100 MiB threshold
+		MinuteRetentionDays: 7,
+		HourlyRetentionDays: 30,
+	}); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+
+	now := time.Now().Unix()
+	hourNow := now - (now % 3600)
+	baseHour := hourNow - 48*3600
+
+	// Baseline hour (10 MiB) + recent 24h spike (~1.0 GiB => triggers both burst_spike critical & quota_warning critical)
+	if _, err := st.IngestBatch(ctx, devActive.ID, protocol.IngestBatchRequest{
+		BatchID: "alerts-seed-1",
+		DeviceMeta: protocol.DeviceRuntimeMeta{
+			OS:             "windows",
+			TunEnabled:     true,
+			SnifferEnabled: false,
+		},
+		HourlyFlows: []protocol.FlowRecord{
+			{
+				BucketTS: baseHour, ProcessName: "chrome.exe", ProcessDisplay: "Chrome",
+				RootDomain: "github.com", Host: "github.com", EgressNode: "HK-01",
+				ProxyGroup: "Proxy", RouteType: protocol.RouteProxy, InboundMode: protocol.InboundTUN,
+				UpBytes: 2 * 1024 * 1024, DownBytes: 8 * 1024 * 1024, ConnCount: 10,
+			},
+			{
+				BucketTS: hourNow - 3600, ProcessName: "steam.exe", ProcessDisplay: "Steam",
+				RootDomain: "steamcontent.com", Host: "dl.steamcontent.com", EgressNode: "HK-01",
+				ProxyGroup: "Proxy", RouteType: protocol.RouteProxy, InboundMode: protocol.InboundTUN,
+				UpBytes: 50 * 1024 * 1024, DownBytes: 980 * 1024 * 1024, ConnCount: 80,
+			},
+		},
+	}, 480); err != nil {
+		t.Fatalf("IngestBatch: %v", err)
+	}
+
+	// Simulate devActive offline for 25 minutes (1500s) and NeverSeen-Laptop untouched (last_seen_at = 0)
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer rawDB.Close()
+	if _, err := rawDB.ExecContext(ctx, `UPDATE devices SET last_seen_at = ?, tun_enabled = 1, sniffer_enabled = 0 WHERE id = ?`, now-1500, devActive.ID); err != nil {
+		t.Fatalf("update last_seen_at: %v", err)
+	}
+
+	alerts, err := st.GetAlerts(ctx, 480, 30)
+	if err != nil {
+		t.Fatalf("GetAlerts: %v", err)
+	}
+
+	var hasBurst, hasQuota, hasOffline, hasDiag, alertedNeverSeen bool
+	for _, it := range alerts.Items {
+		switch it.Kind {
+		case "burst_spike":
+			if it.ProcessDisplay == "Steam" && it.Severity == "critical" {
+				hasBurst = true
+			}
+		case "quota_warning":
+			if it.Severity == "critical" && it.UsedPercent >= 95 {
+				hasQuota = true
+			}
+		case "device_offline":
+			if it.DeviceID == devActive.ID {
+				hasOffline = true
+			} else {
+				alertedNeverSeen = true
+			}
+		case "diagnostic":
+			if it.Code == "TUN_SNIFFER_OFF" && it.DeviceID == devActive.ID {
+				hasDiag = true
+			}
+		}
+	}
+	if !hasBurst || !hasQuota || !hasOffline || !hasDiag {
+		t.Fatalf("missing expected alerts: burst=%v quota=%v offline=%v diag=%v; got %+v", hasBurst, hasQuota, hasOffline, hasDiag, alerts.Items)
+	}
+	if alertedNeverSeen {
+		t.Fatalf("never-seen device should not emit device_offline alert")
+	}
+}

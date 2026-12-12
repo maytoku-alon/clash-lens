@@ -2,9 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, EyeOff, Languages, LayoutGrid, Palette, Rows3, Sparkles } from 'lucide-react'
 import { useI18n } from '../i18n/I18nProvider'
 import { useTheme } from '../theme/ThemeProvider'
-import { ThemeGalleryModal } from './ThemeGalleryModal'
 
-export function AppearancePopover() {
+interface AppearancePopoverProps {
+  onOpenGallery: () => void
+}
+
+export function AppearancePopover({ onOpenGallery }: AppearancePopoverProps) {
   const {
     themeId,
     availableThemes,
@@ -17,7 +20,6 @@ export function AppearancePopover() {
   } = useTheme()
   const { lang, setLang, m } = useI18n()
   const [open, setOpen] = useState(false)
-  const [galleryOpen, setGalleryOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement | null>(null)
 
   const quickThemes = useMemo(
@@ -102,7 +104,7 @@ export function AppearancePopover() {
             data-testid="open-theme-gallery-btn"
             onClick={() => {
               setOpen(false)
-              setGalleryOpen(true)
+              onOpenGallery()
             }}
             className="cl-btn-secondary mt-2 !h-7 w-full justify-between !px-2.5 !text-[11px]"
           >
@@ -229,8 +231,6 @@ export function AppearancePopover() {
           </button>
         </div>
       )}
-
-      <ThemeGalleryModal open={galleryOpen} onClose={() => setGalleryOpen(false)} />
     </div>
   )
 }
