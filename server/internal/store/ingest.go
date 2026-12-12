@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
-	"time"
 
 	"clash-lens/pkg/privacy"
 	"clash-lens/pkg/protocol"
@@ -20,7 +19,7 @@ func (s *Store) IngestBatch(ctx context.Context, deviceID string, req protocol.I
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := time.Now().Unix()
+	now := s.nowUnix()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -68,7 +67,28 @@ func (s *Store) IngestBatch(ctx context.Context, deviceID string, req protocol.I
 	}
 
 	err = tx.Commit()
+	if err == nil {
+		s.markLiveFlushedByBatch(deviceID, req.DeviceMeta, now)
+	}
 	return false, err
+}
+
+func (s *Store) markLiveFlushedByBatch(deviceID string, meta protocol.DeviceRuntimeMeta, ts int64) {
+	s.liveMu.Lock()
+	defer s.liveMu.Unlock()
+	cur, ok := s.liveStates[deviceID]
+	if !ok {
+		return
+	}
+	if ts > cur.lastDBFlushAt {
+		cur.lastDBFlushAt = ts
+	}
+	if ts > cur.lastSeenAt {
+		cur.lastSeenAt = ts
+	}
+	cur.meta = mergeDeviceRuntimeMeta(cur.meta, meta)
+	cur.lastFlushedMeta = mergeDeviceRuntimeMeta(cur.lastFlushedMeta, meta)
+	s.liveStates[deviceID] = cur
 }
 
 func upsertDeviceMetaTx(ctx context.Context, tx *sql.Tx, deviceID string, meta protocol.DeviceRuntimeMeta, now int64) error {

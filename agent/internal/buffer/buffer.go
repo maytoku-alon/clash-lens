@@ -24,10 +24,18 @@ type PendingBatch struct {
 	CreatedAt int64
 }
 
+const (
+	walAutoCheckpointPages   = 64          // ~256 KiB instead of SQLite default 1000 pages (~4 MiB)
+	walJournalSizeLimitBytes = 512 * 1024  // 512 KiB max WAL size retained after checkpoint
+	ackTruncateInterval      = 64
+)
+
 // Queue stores finalized ingest batches locally in SQLite so network outages or server restarts never lose data.
 type Queue struct {
-	db *sql.DB
-	mu sync.Mutex
+	db                *sql.DB
+	mu                sync.Mutex
+	inMem             bool
+	acksSinceTruncate int
 }
 
 // Open opens or creates the local offline buffer SQLite database.
@@ -49,6 +57,8 @@ func Open(dbPath string) (*Queue, error) {
 	db.SetMaxIdleConns(1)
 	if !inMem {
 		_, _ = db.Exec("PRAGMA journal_mode = WAL;")
+		_, _ = db.Exec(fmt.Sprintf("PRAGMA wal_autocheckpoint = %d;", walAutoCheckpointPages))
+		_, _ = db.Exec(fmt.Sprintf("PRAGMA journal_size_limit = %d;", walJournalSizeLimitBytes))
 	}
 	_, _ = db.Exec("PRAGMA synchronous = NORMAL;")
 	_, _ = db.Exec("PRAGMA busy_timeout = 5000;")
@@ -64,11 +74,19 @@ func Open(dbPath string) (*Queue, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &Queue{db: db}, nil
+	if !inMem {
+		_, _ = db.Exec("PRAGMA wal_checkpoint(TRUNCATE);")
+	}
+	return &Queue{db: db, inMem: inMem}, nil
 }
 
-// Close closes the offline queue DB.
+// Close checkpoints and closes the offline queue DB.
 func (q *Queue) Close() error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !q.inMem {
+		_, _ = q.db.Exec("PRAGMA wal_checkpoint(TRUNCATE);")
+	}
 	return q.db.Close()
 }
 
@@ -123,12 +141,24 @@ func (q *Queue) Peek(ctx context.Context, limit int) ([]PendingBatch, error) {
 	return out, rows.Err()
 }
 
-// Ack deletes a successfully uploaded batch from the queue.
+// Ack deletes a successfully uploaded batch from the queue and periodically truncates an empty WAL.
 func (q *Queue) Ack(ctx context.Context, batchID string) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	_, err := q.db.ExecContext(ctx, `DELETE FROM pending_batches WHERE batch_id = ?`, batchID)
-	return err
+	if _, err := q.db.ExecContext(ctx, `DELETE FROM pending_batches WHERE batch_id = ?`, batchID); err != nil {
+		return err
+	}
+	if !q.inMem {
+		q.acksSinceTruncate++
+		if q.acksSinceTruncate >= ackTruncateInterval {
+			var remaining int
+			if q.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pending_batches`).Scan(&remaining) == nil && remaining == 0 {
+				_, _ = q.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE);")
+				q.acksSinceTruncate = 0
+			}
+		}
+	}
+	return nil
 }
 
 // Count returns the number of batches currently waiting for upload.

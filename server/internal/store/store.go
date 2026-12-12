@@ -24,16 +24,31 @@ const (
 	defaultBurstMB             = 200
 	defaultMonthlyQuotaGB      = 0
 	defaultResetDay            = 1
-	defaultMinuteRetentionDays = 7
-	defaultHourlyRetentionDays = 30
+	defaultMinuteRetentionDays     = 7
+	defaultHourlyRetentionDays     = 30
+	defaultLivePersistIntervalSec  = 60
 )
+
+type liveDeviceState struct {
+	lastSeenAt      int64
+	upBps           int64
+	downBps         int64
+	conns           int
+	meta            protocol.DeviceRuntimeMeta
+	lastDBFlushAt   int64
+	lastFlushedMeta protocol.DeviceRuntimeMeta
+}
 
 // Store wraps SQLite persistence, ingestion, retention maintenance, and analytics queries.
 type Store struct {
-	db     *sql.DB
-	dbPath string
-	mu     sync.Mutex
-	inMem  bool
+	db                     *sql.DB
+	dbPath                 string
+	mu                     sync.Mutex
+	inMem                  bool
+	liveMu                 sync.RWMutex
+	liveStates             map[string]liveDeviceState
+	livePersistIntervalSec int64
+	nowFn                  func() int64
 }
 
 // Open initializes the SQLite database in WAL mode and runs schema migrations.
@@ -61,7 +76,10 @@ func Open(dbPath string) (*Store, error) {
 		"PRAGMA synchronous = NORMAL;",
 	}
 	if !inMem {
-		pragmas = append([]string{"PRAGMA journal_mode = WAL;"}, pragmas...)
+		pragmas = append([]string{
+			"PRAGMA journal_mode = WAL;",
+			"PRAGMA journal_size_limit = 8388608;",
+		}, pragmas...)
 	}
 	for _, p := range pragmas {
 		if _, err := db.Exec(p); err != nil {
@@ -70,7 +88,14 @@ func Open(dbPath string) (*Store, error) {
 		}
 	}
 
-	s := &Store{db: db, dbPath: dbPath, inMem: inMem}
+	s := &Store{
+		db:                     db,
+		dbPath:                 dbPath,
+		inMem:                  inMem,
+		liveStates:             make(map[string]liveDeviceState),
+		livePersistIntervalSec: defaultLivePersistIntervalSec,
+		nowFn:                  func() int64 { return time.Now().Unix() },
+	}
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
@@ -82,8 +107,18 @@ func Open(dbPath string) (*Store, error) {
 	return s, nil
 }
 
-// Close closes the underlying database connection.
+func (s *Store) nowUnix() int64 {
+	if s.nowFn != nil {
+		return s.nowFn()
+	}
+	return time.Now().Unix()
+}
+
+// Close flushes dirty live device telemetry and closes the underlying database connection.
 func (s *Store) Close() error {
+	flushCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	s.flushDirtyLiveStates(flushCtx)
+	cancel()
 	return s.db.Close()
 }
 

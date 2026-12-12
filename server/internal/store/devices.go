@@ -150,10 +150,17 @@ func (s *Store) GetDeviceByTokenHash(ctx context.Context, tokenHash string) (pro
 	return d, nil
 }
 
-// ListDevices returns all devices with online status and today's traffic summary.
+// ListDevices returns all devices with online status, in-memory live telemetry overlay, and today's traffic summary.
 func (s *Store) ListDevices(ctx context.Context, tzOffsetMin int, onlineThresholdSec int64) ([]protocol.DeviceInfo, error) {
-	now := time.Now().Unix()
+	now := s.nowUnix()
 	todayDate := formatDayDate(now, tzOffsetMin)
+
+	s.liveMu.RLock()
+	liveCopy := make(map[string]liveDeviceState, len(s.liveStates))
+	for k, v := range s.liveStates {
+		liveCopy[k] = v
+	}
+	s.liveMu.RUnlock()
 
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT
@@ -185,6 +192,26 @@ func (s *Store) ListDevices(ctx context.Context, tzOffsetMin int, onlineThreshol
 		}
 		d.TunEnabled = tunInt == 1
 		d.SnifferEnabled = sniffInt == 1
+		if st, ok := liveCopy[d.ID]; ok && st.lastSeenAt >= d.LastSeenAt {
+			d.LastSeenAt = st.lastSeenAt
+			d.LiveUpBps = st.upBps
+			d.LiveDownBps = st.downBps
+			d.LiveConns = st.conns
+			if st.meta.MihomoVersion != "" {
+				d.MihomoVersion = st.meta.MihomoVersion
+			}
+			if st.meta.OS != "" {
+				d.OS = st.meta.OS
+			}
+			d.TunEnabled = st.meta.TunEnabled
+			d.SnifferEnabled = st.meta.SnifferEnabled
+			if st.meta.FindProcessMode != "" {
+				d.FindProcessMode = st.meta.FindProcessMode
+			}
+			if st.meta.InboundMode != "" {
+				d.InboundMode = st.meta.InboundMode
+			}
+		}
 		d.Online = d.LastSeenAt > 0 && (now-d.LastSeenAt) <= onlineThresholdSec
 		out = append(out, d)
 	}
@@ -259,14 +286,41 @@ func (s *Store) DeleteDevice(ctx context.Context, id string) error {
 	if n == 0 {
 		return ErrDeviceNotFound
 	}
+	s.liveMu.Lock()
+	delete(s.liveStates, id)
+	s.liveMu.Unlock()
 	return nil
 }
 
-// UpdateDeviceLive updates live telemetry columns and last_seen_at for a device.
-func (s *Store) UpdateDeviceLive(ctx context.Context, deviceID string, req protocol.LivePushRequest) error {
-	now := time.Now().Unix()
-	tunInt := boolToInt(req.DeviceMeta.TunEnabled)
-	sniffInt := boolToInt(req.DeviceMeta.SnifferEnabled)
+func mergeDeviceRuntimeMeta(prev, next protocol.DeviceRuntimeMeta) protocol.DeviceRuntimeMeta {
+	merged := next
+	if merged.MihomoVersion == "" {
+		merged.MihomoVersion = prev.MihomoVersion
+	}
+	if merged.OS == "" {
+		merged.OS = prev.OS
+	}
+	if merged.FindProcessMode == "" {
+		merged.FindProcessMode = prev.FindProcessMode
+	}
+	if merged.InboundMode == "" {
+		merged.InboundMode = prev.InboundMode
+	}
+	return merged
+}
+
+func deviceRuntimeMetaChanged(a, b protocol.DeviceRuntimeMeta) bool {
+	return a.MihomoVersion != b.MihomoVersion ||
+		a.OS != b.OS ||
+		a.TunEnabled != b.TunEnabled ||
+		a.SnifferEnabled != b.SnifferEnabled ||
+		a.FindProcessMode != b.FindProcessMode ||
+		a.InboundMode != b.InboundMode
+}
+
+func (s *Store) persistDeviceLiveSQL(ctx context.Context, deviceID string, ts int64, upBps, downBps int64, conns int, meta protocol.DeviceRuntimeMeta) error {
+	tunInt := boolToInt(meta.TunEnabled)
+	sniffInt := boolToInt(meta.SnifferEnabled)
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE devices
 		SET last_seen_at = ?,
@@ -280,15 +334,86 @@ func (s *Store) UpdateDeviceLive(ctx context.Context, deviceID string, req proto
 		    find_process_mode = CASE WHEN ? != '' THEN ? ELSE find_process_mode END,
 		    inbound_mode = CASE WHEN ? != '' THEN ? ELSE inbound_mode END
 		WHERE id = ?
-	`, now, req.UpBps, req.DownBps, req.ActiveConns,
-		req.DeviceMeta.MihomoVersion, req.DeviceMeta.MihomoVersion,
-		req.DeviceMeta.OS, req.DeviceMeta.OS,
+	`, ts, upBps, downBps, conns,
+		meta.MihomoVersion, meta.MihomoVersion,
+		meta.OS, meta.OS,
 		tunInt, sniffInt,
-		req.DeviceMeta.FindProcessMode, req.DeviceMeta.FindProcessMode,
-		req.DeviceMeta.InboundMode, req.DeviceMeta.InboundMode,
+		meta.FindProcessMode, meta.FindProcessMode,
+		meta.InboundMode, meta.InboundMode,
 		deviceID,
 	)
 	return err
+}
+
+func (s *Store) flushDirtyLiveStates(ctx context.Context) {
+	s.liveMu.RLock()
+	dirty := make(map[string]liveDeviceState)
+	for id, st := range s.liveStates {
+		if st.lastSeenAt > st.lastDBFlushAt {
+			dirty[id] = st
+		}
+	}
+	s.liveMu.RUnlock()
+
+	if len(dirty) == 0 {
+		return
+	}
+	for id, st := range dirty {
+		if err := s.persistDeviceLiveSQL(ctx, id, st.lastSeenAt, st.upBps, st.downBps, st.conns, st.meta); err == nil {
+			s.liveMu.Lock()
+			if cur, ok := s.liveStates[id]; ok {
+				if st.lastSeenAt > cur.lastDBFlushAt {
+					cur.lastDBFlushAt = st.lastSeenAt
+				}
+				cur.lastFlushedMeta = st.meta
+				s.liveStates[id] = cur
+			}
+			s.liveMu.Unlock()
+		}
+	}
+}
+
+// UpdateDeviceLive updates live telemetry in memory and persists to SQLite only on throttle interval or runtime metadata changes.
+func (s *Store) UpdateDeviceLive(ctx context.Context, deviceID string, req protocol.LivePushRequest) error {
+	now := s.nowUnix()
+
+	s.liveMu.Lock()
+	prev, existed := s.liveStates[deviceID]
+	mergedMeta := mergeDeviceRuntimeMeta(prev.meta, req.DeviceMeta)
+	interval := s.livePersistIntervalSec
+	if interval <= 0 {
+		interval = defaultLivePersistIntervalSec
+	}
+	shouldFlush := !existed || (now-prev.lastDBFlushAt) >= interval || deviceRuntimeMetaChanged(prev.lastFlushedMeta, mergedMeta)
+	s.liveStates[deviceID] = liveDeviceState{
+		lastSeenAt:      now,
+		upBps:           req.UpBps,
+		downBps:         req.DownBps,
+		conns:           req.ActiveConns,
+		meta:            mergedMeta,
+		lastDBFlushAt:   prev.lastDBFlushAt,
+		lastFlushedMeta: prev.lastFlushedMeta,
+	}
+	s.liveMu.Unlock()
+
+	if !shouldFlush {
+		return nil
+	}
+
+	if err := s.persistDeviceLiveSQL(ctx, deviceID, now, req.UpBps, req.DownBps, req.ActiveConns, mergedMeta); err != nil {
+		return err
+	}
+
+	s.liveMu.Lock()
+	if cur, ok := s.liveStates[deviceID]; ok {
+		if now > cur.lastDBFlushAt {
+			cur.lastDBFlushAt = now
+		}
+		cur.lastFlushedMeta = mergedMeta
+		s.liveStates[deviceID] = cur
+	}
+	s.liveMu.Unlock()
+	return nil
 }
 
 func defaultIconForOS(osName string) string {
